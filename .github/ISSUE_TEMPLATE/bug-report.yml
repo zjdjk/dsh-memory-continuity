@@ -1,0 +1,59 @@
+name: 缺陷报告
+description: 报告可复现的功能错误或异常行为
+title: "[缺陷] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请移除 API Key、Cookie、个人路径、聊天记录、数据库和任务账本内容。安全漏洞请走私密报告入口。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题摘要
+      description: 用一两句话说明发生了什么。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 在项目 A 中发送……
+        2. 新开窗口并输入……
+        3. 观察到……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境
+      description: 插件版本、DSH 版本、Node.js 版本、操作系统
+      placeholder: "1.0.0-beta.1 / 0.2.1-rc.5 / Node 24.15 / Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或补充信息
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认已移除 API Key、凭证、个人路径、聊天记录、数据库和任务账本内容
+          required: true

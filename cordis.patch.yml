@@ -1,0 +1,44 @@
+- insert:
+    - id: dsh-memory-continuity
+      name: 'dsh-memory-continuity/dsh'
+      config:
+        # 数据保存在当前 DSH_HOME 下，不写入项目目录，也不读取其他工作区账本。
+        dbPath: !!js dshHomePath('dsh-memory-continuity/context.db')
+        dbBusyTimeoutMs: !!js "process.env.DSH_CONTEXT_MANAGER_DB_BUSY_TIMEOUT_MS === undefined ? undefined : Number(process.env.DSH_CONTEXT_MANAGER_DB_BUSY_TIMEOUT_MS)"
+        extractionEnabled: true
+        recallEnabled: true
+        recallMaxNodes: 6
+        recallMaxMemories: 8
+        recallMaxCharsPerMemory: 1200
+        recallTargetChars: 6000
+        recallHardMaxChars: 8000
+        semanticScoreThreshold: !!js "process.env.DSH_CONTEXT_MANAGER_SEMANTIC_SCORE_THRESHOLD === undefined ? undefined : Number(process.env.DSH_CONTEXT_MANAGER_SEMANTIC_SCORE_THRESHOLD)"
+        assistantTools: none
+        maintenanceInterval: 6
+        # 抽取可以走独立的轻量模型路由；不设置时沿用当前 Agent 的路由。
+        llmProvider: !!js process.env.DSH_CONTEXT_MANAGER_LLM_PROVIDER
+        llmModel: !!js process.env.DSH_CONTEXT_MANAGER_LLM_MODEL
+        llmReasoningEffort: !!js process.env.DSH_CONTEXT_MANAGER_LLM_REASONING_EFFORT
+        llmMaxTokens: !!js "process.env.DSH_CONTEXT_MANAGER_LLM_MAX_TOKENS ? Number(process.env.DSH_CONTEXT_MANAGER_LLM_MAX_TOKENS) : undefined"
+        extractionTimeoutMs: !!js "process.env.DSH_CONTEXT_MANAGER_EXTRACTION_TIMEOUT_MS ? Number(process.env.DSH_CONTEXT_MANAGER_EXTRACTION_TIMEOUT_MS) : undefined"
+        maxExtractionAttempts: !!js "process.env.DSH_CONTEXT_MANAGER_MAX_EXTRACTION_ATTEMPTS ? Number(process.env.DSH_CONTEXT_MANAGER_MAX_EXTRACTION_ATTEMPTS) : undefined"
+        # 默认保留全部原始消息；只有用户明确改策略后才可能清理已经抽取且未被引用的行。
+        messageRetention:
+          keep: all
+          recentTurns: 0
+          retentionDays: 0
+          batchSize: 500
+          dryRun: false
+        contextCompactionEnabled: true
+        freshTurnCount: 5
+        projectCompletedTurnTools: true
+        # 低风险自动修复默认关闭；通过 doctor / repair 显式启用。
+        autoRepairSafe: false
+        # 默认拒绝静默迁移旧数据库；用户可先运行 migrate，或显式打开自动迁移。
+        allowAutomaticMigration: !!js "process.env.DSH_CONTEXT_MANAGER_ALLOW_MIGRATION === '1'"
+        # 向量召回为可选能力；密钥只从环境变量或 DSH 凭证存储读取。
+        embedding:
+          apiKeyEnv: !!js "process.env.DSH_CONTEXT_MANAGER_EMBEDDING_API_KEY ? 'DSH_CONTEXT_MANAGER_EMBEDDING_API_KEY' : undefined"
+          baseURL: !!js process.env.DSH_CONTEXT_MANAGER_EMBEDDING_BASE_URL
+          model: !!js process.env.DSH_CONTEXT_MANAGER_EMBEDDING_MODEL
+          dimensions: !!js "process.env.DSH_CONTEXT_MANAGER_EMBEDDING_DIMENSIONS ? Number(process.env.DSH_CONTEXT_MANAGER_EMBEDDING_DIMENSIONS) : undefined"

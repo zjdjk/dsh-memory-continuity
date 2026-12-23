@@ -1,0 +1,92 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  classifyDshVersion,
+  compareVersions,
+  detectDshVersion,
+  evaluateCompatibility,
+  parseVersion,
+} from "../src/compat/runtime.ts";
+import { findDshCli } from "../src/diagnostics/environment.ts";
+
+const cleanup: string[] = [];
+afterEach(() => {
+  for (const directory of cleanup.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+describe("DSH compatibility boundary", () => {
+  it("parses and orders prerelease versions like semver", () => {
+    expect(parseVersion("0.2.1-rc.5")).toMatchObject({ major: 0, minor: 2, patch: 1 });
+    expect(compareVersions("0.2.1-rc.5", "0.2.1")).toBeLessThan(0);
+    expect(compareVersions("0.2.1-rc.5", "0.2.1-rc.4")).toBeGreaterThan(0);
+    expect(compareVersions("0.3.0-rc.1", "0.2.1-rc.5")).toBeGreaterThan(0);
+  });
+
+  it("marks only the tested DSH version as tested", () => {
+    expect(classifyDshVersion("0.2.1-rc.5").support).toBe("tested");
+    expect(classifyDshVersion("0.2.0").support).toBe("theoretical");
+    expect(classifyDshVersion("0.1.7").support).toBe("theoretical");
+    expect(classifyDshVersion("0.1.6").support).toBe("unsupported");
+    expect(classifyDshVersion("0.3.0-rc.1").support).toBe("unsupported");
+    expect(classifyDshVersion(null).support).toBe("unknown");
+  });
+
+  it("blocks unsupported Node or DSH versions and accepts the tested pair", () => {
+    expect(evaluateCompatibility({
+      nodeVersion: "20.0.0",
+      dshVersion: "0.2.1-rc.5",
+    }).status).toBe("unsupported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.21.0",
+      dshVersion: "0.2.1-rc.5",
+    }).status).toBe("supported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.21.0",
+      dshVersion: "0.3.0-rc.1",
+    }).status).toBe("unsupported");
+  });
+
+  it("reads explicit and packaged version signals without private imports", () => {
+    expect(detectDshVersion({ env: { DSH_VERSION: "0.2.1-rc.5" } })).toEqual({
+      version: "0.2.1-rc.5",
+      source: "DSH_VERSION",
+    });
+    expect(detectDshVersion({ env: { DSH_CLIENT_VERSION: "0.2.1-rc.5" } }).source).toBe("DSH_CLIENT_VERSION");
+    const directory = mkdtempSync(join(tmpdir(), "dsh-cm-compat-"));
+    cleanup.push(directory);
+    mkdirSync(join(directory, "app", "dsh"), { recursive: true });
+    writeFileSync(join(directory, "app", "dsh", "package.json"), JSON.stringify({
+      name: "@deepseek-ai/dsh-desktop-runtime",
+      version: "0.2.1-rc.5",
+    }));
+    const detected = detectDshVersion({ env: {}, resourcesPath: directory, argv: [process.execPath], execPath: process.execPath });
+    expect(detected.version).toBe("0.2.1-rc.5");
+    expect(detected.source).toContain("package.json");
+  });
+
+  it("prefers the bundled desktop CLI for the desktop profile", () => {
+    const directory = mkdtempSync(join(tmpdir(), "dsh-cm-cli-"));
+    cleanup.push(directory);
+    const bin = join(directory, "runtime", "cli", "bin");
+    mkdirSync(bin, { recursive: true });
+    const desktopExecutable = process.platform === "win32" ? "dsh.cmd" : "dsh";
+    writeFileSync(join(bin, desktopExecutable), "");
+    const pathDirectory = join(directory, "path");
+    mkdirSync(pathDirectory, { recursive: true });
+    writeFileSync(join(pathDirectory, desktopExecutable), "");
+    const env = {
+      ...process.env,
+      DSH_CLI: "",
+      DSH_BIN: "",
+      PATH: pathDirectory,
+      DSH_DESKTOP_RESOURCES: join(directory, "runtime", ".."),
+    } as NodeJS.ProcessEnv;
+    // DSH_DESKTOP_RESOURCES points to resources; the runtime CLI lives below it.
+    env.DSH_DESKTOP_RESOURCES = directory;
+    const desktop = findDshCli(env, "desktop");
+    expect(desktop?.source).toBe("desktop-install");
+    expect(desktop?.path).toContain("runtime");
+  });
+});

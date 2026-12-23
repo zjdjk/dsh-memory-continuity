@@ -1,0 +1,15 @@
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+*.log
+*.tgz
+.env
+.env.*
+!.env.example
+.impeccable/
+coverage/
+.dsh-cache/
+*.db-pre-migration-*
+

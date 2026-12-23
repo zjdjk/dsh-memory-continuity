@@ -1,0 +1,74 @@
+name: 版本兼容性报告
+description: 报告安装、加载或运行时的 DSH / Node.js 版本兼容问题
+title: "[兼容性] "
+labels:
+  - compatibility
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先查看兼容性矩阵，并移除 API Key、Cookie、个人路径、聊天记录、数据库和任务账本内容。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 运行 `dsh-context-manager version` 的结果
+      placeholder: "1.0.0-beta.1"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH 版本
+      placeholder: "0.2.1-rc.5"
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js 版本
+      placeholder: "24.15.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统与安装形态
+      placeholder: "Windows 11 / DSH Desktop"
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: 安装方式
+      options:
+        - GitHub Release tarball
+        - 源码构建
+        - npm（仅稳定版发布后）
+        - 手动 dsh plugin add
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象与错误信息
+      description: 请粘贴已脱敏的安装输出、doctor 输出或插件加载错误。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: 诊断结果
+      description: 可附上 `dsh-context-manager doctor --profile <profile> --json` 的脱敏结果；不要包含模型密钥或记忆内容。
+      render: json
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认已移除 API Key、凭证、个人路径、聊天记录、数据库和任务账本内容
+          required: true
+        - label: 我确认这不是安全漏洞（安全漏洞请走私密渠道）
+          required: true

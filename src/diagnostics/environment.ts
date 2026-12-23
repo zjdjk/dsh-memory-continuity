@@ -1,0 +1,203 @@
+/**
+ * Installation and environment inspection for the CLI.
+ * It only executes the DSH CLI with fixed read-only flags during detection.
+ */
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { homedir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { parseVersion } from "../compat/runtime.ts";
+
+export interface DshCliInfo {
+  path: string | null;
+  source: string | null;
+  version: string | null;
+  error: string | null;
+}
+
+export interface ProfilePluginInfo {
+  profile: string;
+  profileDir: string;
+  manifestExists: boolean;
+  dependencySpec: string | null;
+  installedVersion: string | null;
+  bundleListed: boolean;
+  installedPath: string | null;
+}
+
+function isWindows(): boolean {
+  return process.platform === "win32";
+}
+
+export function getDshHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DSH_HOME ? resolve(env.DSH_HOME) : join(homedir(), ".dsh");
+}
+
+export function getProfileDir(profile: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(getDshHome(env), "profiles", profile);
+}
+
+export function defaultDatabasePath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DSH_CONTEXT_MANAGER_DB
+    ? resolve(env.DSH_CONTEXT_MANAGER_DB)
+    : join(getDshHome(env), "dsh-memory-continuity", "context.db");
+}
+
+function findOnPath(command: string, env: NodeJS.ProcessEnv): string | null {
+  const entries = (env.PATH || env.Path || "").split(delimiter).filter(Boolean);
+  const extensions = isWindows()
+    ? (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+    : [""];
+  for (const directory of entries) {
+    for (const extension of extensions) {
+      const candidate = join(directory, `${command}${extension}`);
+      try {
+        if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Ignore unreadable PATH entries.
+      }
+    }
+  }
+  return null;
+}
+
+function knownDesktopCandidates(env: NodeJS.ProcessEnv): string[] {
+  const candidates: string[] = [];
+  const resourceRoots: string[] = [];
+  if (env.DSH_DESKTOP_RESOURCES) resourceRoots.push(env.DSH_DESKTOP_RESOURCES);
+  if (isWindows()) {
+    const local = env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    resourceRoots.push(join(local, "Programs", "DeepSeek Harness", "resources"));
+  } else if (process.platform === "darwin") {
+    resourceRoots.push("/Applications/DeepSeek Harness.app/Contents/Resources");
+  } else {
+    const data = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+    resourceRoots.push(join(data, "DeepSeek Harness", "resources"));
+  }
+  for (const root of resourceRoots) {
+    candidates.push(join(root, "runtime", "cli", "bin", isWindows() ? "dsh.cmd" : "dsh"));
+  }
+  return candidates;
+}
+
+export function findDshCli(
+  env: NodeJS.ProcessEnv = process.env,
+  profile = "desktop",
+): { path: string; source: string } | null {
+  for (const key of ["DSH_CLI", "DSH_BIN"] as const) {
+    const value = env[key];
+    if (value && existsSync(value)) return { path: resolve(value), source: key };
+  }
+  const desktop = knownDesktopCandidates(env).find(candidate => existsSync(candidate));
+  // Desktop profile is managed only by the bundled Desktop CLI; a global npm
+  // CLI is a different runtime and must not be used for it.
+  if (profile === "desktop" && desktop) return { path: desktop, source: "desktop-install" };
+  const onPath = findOnPath("dsh", env);
+  if (onPath) return { path: onPath, source: "PATH" };
+  if (desktop) return { path: desktop, source: "desktop-install" };
+  return null;
+}
+
+function quoteWindowsArg(arg: string): string {
+  if (arg === "") return '""';
+  if (/^[A-Za-z0-9_@+=:,./\\-]+$/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '""')}"`;
+}
+
+export function runCommand(
+  command: string,
+  args: string[],
+  options: SpawnSyncOptions = {},
+): { status: number; stdout: string; stderr: string; error: string | null } {
+  const isWindowsScript = isWindows() && /\.(?:cmd|bat)$/i.test(command);
+  const result = isWindowsScript
+    ? spawnSync([command, ...args].map(quoteWindowsArg).join(" "), [], {
+      encoding: "utf8",
+      windowsHide: true,
+      shell: true,
+      timeout: 120_000,
+      ...options,
+    })
+    : spawnSync(command, args, {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 120_000,
+      ...options,
+    });
+  return {
+    status: typeof result.status === "number" ? result.status : 1,
+    stdout: typeof result.stdout === "string" ? result.stdout : "",
+    stderr: typeof result.stderr === "string" ? result.stderr : "",
+    error: result.error ? String(result.error.message ?? result.error) : null,
+  };
+}
+
+export function inspectDshCli(
+  env: NodeJS.ProcessEnv = process.env,
+  profile = "desktop",
+): DshCliInfo {
+  const found = findDshCli(env, profile);
+  if (!found) {
+    return { path: null, source: null, version: null, error: "未找到 dsh 命令；可设置 DSH_CLI 或安装桌面版。" };
+  }
+  const result = runCommand(found.path, ["--version"], { env, timeout: 30_000 });
+  const firstLine = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? "";
+  const version = parseVersion(firstLine) ? firstLine : null;
+  return {
+    path: found.path,
+    source: found.source,
+    version,
+    error: version ? null : (result.error || result.stderr.trim() || "无法读取 DSH 版本。"),
+  };
+}
+
+export function inspectProfile(
+  profile: string,
+  packageName: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ProfilePluginInfo {
+  const profileDir = getProfileDir(profile, env);
+  const manifestPath = join(profileDir, "package.json");
+  let manifest: any = null;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch {
+    manifest = null;
+  }
+  const dependencySpec = typeof manifest?.dependencies?.[packageName] === "string"
+    ? manifest.dependencies[packageName]
+    : null;
+  const installedManifestPath = join(profileDir, "node_modules", packageName, "package.json");
+  let installedVersion: string | null = null;
+  if (existsSync(installedManifestPath)) {
+    try {
+      installedVersion = JSON.parse(readFileSync(installedManifestPath, "utf8"))?.version ?? null;
+    } catch {
+      installedVersion = null;
+    }
+  }
+  const bundles: unknown[] = Array.isArray(manifest?.dsh?.profile?.bundles)
+    ? manifest.dsh.profile.bundles
+    : [];
+  return {
+    profile,
+    profileDir,
+    manifestExists: manifest !== null,
+    dependencySpec,
+    installedVersion,
+    bundleListed: bundles.includes(packageName),
+    installedPath: installedVersion ? join(profileDir, "node_modules", packageName) : null,
+  };
+}
+
+export function listProfiles(env: NodeJS.ProcessEnv = process.env): string[] {
+  const profilesDir = join(getDshHome(env), "profiles");
+  try {
+    return readdirSync(profilesDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}

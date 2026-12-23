@@ -1,0 +1,44 @@
+name: 功能建议
+description: 描述希望减少的重复劳动或希望支持的使用场景
+title: "[建议] "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 实际场景与问题
+      description: 现在需要反复做什么？如果不做这项功能，会影响什么？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的做法
+      description: 可以是操作流程、配置项或界面体验，不必先写成完整设计。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已尝试的替代方式
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - 项目绑定与任务连续性
+        - 记忆隔离与召回
+        - 上下文压缩
+        - 诊断、修复与安装
+        - 文档与示例
+        - 其他
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认内容中不含 API Key、凭证、个人路径、聊天记录、数据库或私人项目数据
+          required: true

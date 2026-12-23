@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安装、兼容性与隐私说明
+    url: https://github.com/zjdjk/dsh-memory-continuity#readme
+    about: 提交问题前先确认支持范围、安装方式和已知验证边界。
+  - name: 私密报告安全漏洞
+    url: https://github.com/zjdjk/dsh-memory-continuity/security/advisories/new
+    about: 不要在本入口粘贴 API Key、聊天记录或数据库内容。

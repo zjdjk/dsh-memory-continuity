@@ -1,0 +1,83 @@
+{
+  "name": "dsh-memory-continuity",
+  "version": "1.0.0-beta.1",
+  "description": "Project-scoped memory, task continuity and context recovery for DeepSeek Harness.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "agent-memory",
+    "context-compaction",
+    "task-continuity",
+    "sqlite"
+  ],
+  "license": "MIT",
+  "author": "DSH Context Manager contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zjdjk/dsh-memory-continuity.git"
+  },
+  "homepage": "https://github.com/zjdjk/dsh-memory-continuity#readme",
+  "bugs": {
+    "url": "https://github.com/zjdjk/dsh-memory-continuity/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "dsh": ">=0.1.7 <0.3.0-0"
+  },
+  "type": "module",
+  "main": "./dist/dsh.js",
+  "bin": {
+    "dsh-context-manager": "./bin/dsh-context-manager.mjs",
+    "dsh-memory-continuity": "./bin/dsh-context-manager.mjs"
+  },
+  "exports": {
+    "./dsh": "./dist/dsh.js",
+    "./cli": "./dist/src/cli/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "dsh.ts",
+    "src",
+    "bin",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE.md",
+    "SECURITY.md",
+    "tsconfig.json",
+    "tsconfig.dsh.json"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "build:dsh": "tsc -p tsconfig.dsh.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "verify:package": "node scripts/verify-package.mjs",
+    "privacy:check": "node scripts/privacy-check.mjs",
+    "check": "npm run build && npm test && npm run verify:package && npm run privacy:check",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.48"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.2.0-rc.2",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
