@@ -10,8 +10,13 @@
  */
 
 import { dshMemorySource } from "./dsh-source.ts";
+import {
+  appendDshSessionEvent,
+  readSessionEventsSync,
+  type DshSessionEventLike,
+} from "../compat/dsh-session.ts";
 
-interface DshTurnEvent {
+interface DshTurnEvent extends DshSessionEventLike {
   type?: string;
   seq?: number;
   surfaceOp?: unknown;
@@ -55,8 +60,7 @@ interface DshTurnSession {
 
 /** Read the immutable log through DSH's public API, with legacy compatibility. */
 function sessionEvents(session: DshTurnSession): Array<DshTurnEvent | undefined> | undefined {
-  if (typeof session.snapshotEvents === "function") return session.snapshotEvents();
-  return Array.isArray(session.events) ? session.events : undefined;
+  return readSessionEventsSync(session) as Array<DshTurnEvent | undefined> | null ?? undefined;
 }
 
 interface DshTokenMeter {
@@ -104,9 +108,10 @@ export function projectDshCompletedTurnMemory(
   session: DshTurnSession,
   turn: number,
   turnEndSeq?: number,
+  eventsOverride?: readonly (DshTurnEvent | undefined)[] | null,
 ): DshCompletedTurnMemory | null {
   if (!Number.isInteger(turn) || turn < 1) return null;
-  const events = sessionEvents(session);
+  const events = eventsOverride ?? sessionEvents(session);
   if (!events) return null;
   const endSeq = Number.isInteger(turnEndSeq) ? Number(turnEndSeq) : events.length;
   let startSeq = -1;
@@ -154,9 +159,10 @@ export function selectDshCompletedTurnTraceRange(
   session: DshTurnSession,
   turn: number,
   turnEndSeq?: number,
+  eventsOverride?: readonly (DshTurnEvent | undefined)[] | null,
 ): DshCompletedTurnTraceRange | null {
   if (!Number.isInteger(turn) || turn < 1) return null;
-  const events = sessionEvents(session);
+  const events = eventsOverride ?? sessionEvents(session);
   const surface = session.surface?.nodes;
   if (!Array.isArray(events) || !Array.isArray(surface)) return null;
 
@@ -222,12 +228,12 @@ export function replaceDshCompletedTurnTrace(
     shadowedTokenCount += Number(price);
   }
 
-  const prune = session.append("compaction/prune", {
+  const prune = appendDshSessionEvent(session, "compaction/prune", {
     shadowedRange: { start: range.start, end: range.end },
     shadowedSeqs: [...range.shadowedSeqs],
     shadowedTokenCount,
   });
-  const replacement = session.append("user/message", {
+  const replacement = appendDshSessionEvent(session, "user/message", {
     id: `graph-memory-turn-trace:${String(session.id ?? "session")}:${range.turn}`,
     role: "user",
     source: dshMemorySource(),

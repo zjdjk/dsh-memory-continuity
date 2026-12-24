@@ -82,7 +82,8 @@ import {
   insertDshRecallBeforeCurrentUser,
 } from "./src/format/dsh-recall.ts";
 import { createEmbedFn } from "./src/engine/embed.ts";
-import { getRuntimeCompatibility } from "./src/compat/runtime.ts";
+import { describeDshApi, getRuntimeCompatibility } from "./src/compat/runtime.ts";
+import { inspectDshSessionApi, readSessionEvents } from "./src/compat/dsh-session.ts";
 import { applySafeStartupRepairs } from "./src/diagnostics/repair.ts";
 import { defaultDatabasePath, resolveRegisteredWorkspaceRoot } from "./src/diagnostics/environment.ts";
 import { inspectDatabase, LATEST_SCHEMA_VERSION } from "./src/diagnostics/database.ts";
@@ -756,6 +757,10 @@ export function apply(ctx: DshContext, input: Config = {}): void {
     return;
   }
   for (const warning of compatibility.warnings) ctx.logger?.warn?.(`[dsh-memory-continuity] ${warning}`);
+  const dshApiProfile = describeDshApi(compatibility.dsh.version);
+  ctx.logger?.info?.(
+    `[dsh-memory-continuity] DSH API ${dshApiProfile.generation}（${dshApiProfile.sessionRead}）：${dshApiProfile.description}`,
+  );
   const freshTurnCount = input.freshTurnCount ?? 5;
   if (!Number.isInteger(freshTurnCount) || freshTurnCount < 1) {
     throw new TypeError(`[dsh-memory-continuity] freshTurnCount must be a positive integer, received ${freshTurnCount}`);
@@ -1021,12 +1026,16 @@ export function apply(ctx: DshContext, input: Config = {}): void {
     }
   }
 
-  function captureCompletedTurn(session: any, turn: number, turnEndSeq: number): boolean {
+  async function captureCompletedTurn(session: any, turn: number, turnEndSeq: number): Promise<boolean> {
     const sid = sessionKey(session.id);
     const scopeKey = String(session.id);
+    // Capture the per-turn scope before awaiting the host's async readEvents();
+    // the next pre-step must not overwrite this turn's scope.
     const pendingScope = pendingTurnScopes.get(scopeKey);
     pendingTurnScopes.delete(scopeKey);
-    const memory = projectDshCompletedTurnMemory(session, turn, turnEndSeq);
+    const events = await readSessionEvents(session);
+    if (closing) return false;
+    const memory = projectDshCompletedTurnMemory(session, turn, turnEndSeq, events);
     if (!memory) return false;
     // 优先复用 pre-step 的单轮快照，保证召回与落库完全一致；插件重载丢缓存时
     // 只从本轮用户问题开头解析显式标记，不读取历史或注入内容。
@@ -1504,8 +1513,10 @@ export function apply(ctx: DshContext, input: Config = {}): void {
     queueMicrotask(() => {
       pendingTurnProjections.delete(key);
       if (closing) return;
-      try {
-        const range = selectDshCompletedTurnTraceRange(session, turn, turnEndSeq);
+      void (async () => {
+        const events = await readSessionEvents(session);
+        if (closing) return;
+        const range = selectDshCompletedTurnTraceRange(session, turn, turnEndSeq, events);
         if (!range) return;
         const tokenMeter = typeof ctx.get === "function" ? ctx.get("tokenMeter") : ctx.tokenMeter;
         const result = replaceDshCompletedTurnTrace(session, tokenMeter, range);
@@ -1516,23 +1527,32 @@ export function apply(ctx: DshContext, input: Config = {}): void {
           `[dsh-memory-continuity] projected completed turn ${turn}: archived ${result.shadowedSeqs.length} ` +
           `intermediate events (~${result.shadowedTokenCount} tokens), retained question + final answer`,
         );
-      } catch (error) {
+      })().catch(error => {
         compactionMetrics.failed += 1;
         ctx.logger.warn(`[dsh-memory-continuity] completed-turn projection failed: ${String(error)}`);
-      }
+      });
     });
   }
 
-  function restoreRoutes(agent: any): void {
+  async function restoreRoutes(agent: any): Promise<void> {
     const id = agent?.id ?? agent?.session?.id;
-    const events = typeof agent?.session?.snapshotEvents === "function"
-      ? agent.session.snapshotEvents()
-      : agent?.session?.events;
-    if (id === undefined || !Array.isArray(events)) return;
+    const events = await readSessionEvents(agent?.session);
+    if (id === undefined || !events) return;
     for (const event of events) {
       const route = routeFromEvent(event);
       if (route) latestRoute.set(String(id), route);
     }
+  }
+
+  function restoreRoutesInBackground(agent: any): void {
+    const id = agent?.id ?? agent?.session?.id;
+    void restoreRoutes(agent)
+      .catch(error => {
+        ctx.logger.warn(`[dsh-memory-continuity] route restoration failed open: ${String(error)}`);
+      })
+      .finally(() => {
+        if (!closing) recoverScopedExtractionSession(id);
+      });
   }
 
   // Wrapping listeners must preserve downstream fields such as
@@ -1555,10 +1575,12 @@ export function apply(ctx: DshContext, input: Config = {}): void {
       try {
         const hasIncomingUser = Array.isArray(messages)
           && messages.some(message => message?.source?.kind === "user");
+        const events = await readSessionEvents(agent?.session);
         const range = selectDshRollingCompactionRange(
           agent?.session,
           freshTurnCount,
           !hasIncomingUser,
+          events,
         );
         if (range) {
           compactionMetrics.selected += 1;
@@ -1791,8 +1813,7 @@ export function apply(ctx: DshContext, input: Config = {}): void {
   // DSH's scoped carrier; existing agents are attached as a reload safeguard.
   for (const agent of ctx.agents?.list?.() ?? []) {
     attachRollingCompaction(agent);
-    restoreRoutes(agent);
-    recoverScopedExtractionSession(agent?.id ?? agent?.session?.id);
+    restoreRoutesInBackground(agent);
   }
   recoverScopedExtractionJobs();
   ctx.on("agent/created", ({ agent }: any) => {
@@ -1805,8 +1826,7 @@ export function apply(ctx: DshContext, input: Config = {}): void {
     attachRollingCompaction(agent);
     // Existing Session history is intentionally not imported automatically.
     // Doing so can turn plugin startup into thousands of hidden LLM calls.
-    restoreRoutes(agent);
-    recoverScopedExtractionSession(agent?.id ?? agent?.session?.id);
+    restoreRoutesInBackground(agent);
   });
 
   ctx.on("session/event", (session: any, event: any) => {
@@ -1822,14 +1842,27 @@ export function apply(ctx: DshContext, input: Config = {}): void {
     if (route) latestRoute.set(String(id), route);
     if (event?.type === "turn/end") {
       const turn = Number(event.data?.turn);
+      const seq = Number(event.seq);
       if (Number.isInteger(turn) && turn > 0) {
-        captureCompletedTurn(session, turn, Number(event.seq));
+        // The observer stays synchronous (turn/end never waits for async I/O).
+        // Capture first, then schedule extraction so the durable rows exist.
+        const scheduleAfterCapture = () => {
+          if (closing) return;
+          void scheduleExtract(id, turn);
+          maintain(id);
+          projectCompletedTurn(session, turn, seq);
+        };
+        void captureCompletedTurn(session, turn, seq)
+          .then(scheduleAfterCapture)
+          .catch(error => {
+            ctx.logger.warn(`[dsh-memory-continuity] completed-turn capture failed open: ${String(error)}`);
+            scheduleAfterCapture();
+          });
+      } else {
+        // Preserve maintenance even for malformed/legacy turn/end payloads.
+        void scheduleExtract(id, turn);
+        maintain(id);
       }
-      // The committed turn is durable before the single per-session worker is
-      // scheduled. No model call runs in turn-stopping or blocks the response.
-      void scheduleExtract(id, turn);
-      maintain(id);
-      if (Number.isInteger(turn) && turn > 0) projectCompletedTurn(session, turn, Number(event.seq));
     }
   });
 
@@ -1854,13 +1887,17 @@ export function apply(ctx: DshContext, input: Config = {}): void {
       const messageCount = Number((db.prepare("SELECT COUNT(*) AS count FROM gm_messages").get() as any)?.count ?? 0);
       const turnVectorCount = Number((db.prepare("SELECT COUNT(*) AS count FROM gm_turn_vectors").get() as any)?.count ?? 0);
       const extraction = getExtractionStats(db);
+      const activeAgents = ctx.agents?.list?.() ?? [];
+      const sessionApi = activeAgents.length
+        ? inspectDshSessionApi(activeAgents[0]?.session).readMode
+        : dshApiProfile.sessionRead;
       const latestFailure = db.prepare(`
         SELECT extraction_error FROM gm_messages
         WHERE extraction_state <> 'succeeded' AND extraction_error IS NOT NULL
         ORDER BY extraction_updated_at DESC LIMIT 1
       `).get() as { extraction_error: string } | undefined;
       const retentionRevision = messageRetentionPolicyRevision(messageRetention);
-      return `${latestFailure ? `Extraction attention required: ${latestFailure.extraction_error}\n` : ""}DSH Context Manager active (DSH native)\nStore: ${config.dbPath}\nTurn memories: ${stats.turnMemories}\nNavigation: ${stats.navigationTerms} terms / ${stats.navigationTriples} triples / ${stats.navigationCommunities} communities\nLegacy graph: ${stats.totalNodes} nodes / ${stats.totalEdges} edges\nMessages: ${messageCount}\nExtraction: ${extractionEnabled ? "enabled" : "disabled"} (pending=${extraction.pending}, succeeded=${extraction.succeeded}, quarantined=${extraction.quarantined})\nExtraction source: one completed turn = user question + final answer\nExtraction scheduling: live turn/end plus durable scoped retry queue, one serial worker per session, no bulk history import\nRecall: ${recallEnabled ? "enabled" : "disabled"}\nEmbedding: ${embeddingState}${embeddingModel}\nTurn vectors: ${turnVectorCount}/${stats.turnMemories}\nLegacy vectors: ${vectors.count}/${stats.totalNodes}${vectors.dimensions.length ? ` (${vectors.dimensions.join(", ")} dimensions)` : ""}\nAssistant tools: ${assistantTools}\nMessage retention: keep=${messageRetention.keep}, recentTurns=${messageRetention.recentTurns}, retentionDays=${messageRetention.retentionDays}, batchSize=${messageRetention.batchSize}, dryRun=${messageRetention.dryRun}, revision=${retentionRevision}\nRetention GC: runs=${retentionMetrics.runs}, dryRuns=${retentionMetrics.dryRuns}, selected=${retentionMetrics.selectedRows}, deleted=${retentionMetrics.deletedRows}, estimatedDeletedBytes=${retentionMetrics.deletedBytes}\nContext takeover: attached=${compactionMetrics.attached}, selected=${compactionMetrics.selected}, succeeded=${compactionMetrics.succeeded}, failed=${compactionMetrics.failed}, shadowedEvents=${compactionMetrics.shadowedEvents}, shadowedTokens=${compactionMetrics.shadowedTokens}, projectedTurns=${compactionMetrics.projectedTurns}, projectedEvents=${compactionMetrics.projectedEvents}, projectedTokens=${compactionMetrics.projectedTokens}`;
+      return `${latestFailure ? `Extraction attention required: ${latestFailure.extraction_error}\n` : ""}DSH Context Manager active (DSH native)\nStore: ${config.dbPath}\nDSH API: ${dshApiProfile.generation} / session=${sessionApi}\nTurn memories: ${stats.turnMemories}\nNavigation: ${stats.navigationTerms} terms / ${stats.navigationTriples} triples / ${stats.navigationCommunities} communities\nLegacy graph: ${stats.totalNodes} nodes / ${stats.totalEdges} edges\nMessages: ${messageCount}\nExtraction: ${extractionEnabled ? "enabled" : "disabled"} (pending=${extraction.pending}, succeeded=${extraction.succeeded}, quarantined=${extraction.quarantined})\nExtraction source: one completed turn = user question + final answer\nExtraction scheduling: live turn/end plus durable scoped retry queue, one serial worker per session, no bulk history import\nRecall: ${recallEnabled ? "enabled" : "disabled"}\nEmbedding: ${embeddingState}${embeddingModel}\nTurn vectors: ${turnVectorCount}/${stats.turnMemories}\nLegacy vectors: ${vectors.count}/${stats.totalNodes}${vectors.dimensions.length ? ` (${vectors.dimensions.join(", ")} dimensions)` : ""}\nAssistant tools: ${assistantTools}\nMessage retention: keep=${messageRetention.keep}, recentTurns=${messageRetention.recentTurns}, retentionDays=${messageRetention.retentionDays}, batchSize=${messageRetention.batchSize}, dryRun=${messageRetention.dryRun}, revision=${retentionRevision}\nRetention GC: runs=${retentionMetrics.runs}, dryRuns=${retentionMetrics.dryRuns}, selected=${retentionMetrics.selectedRows}, deleted=${retentionMetrics.deletedRows}, estimatedDeletedBytes=${retentionMetrics.deletedBytes}\nContext takeover: attached=${compactionMetrics.attached}, selected=${compactionMetrics.selected}, succeeded=${compactionMetrics.succeeded}, failed=${compactionMetrics.failed}, shadowedEvents=${compactionMetrics.shadowedEvents}, shadowedTokens=${compactionMetrics.shadowedTokens}, projectedTurns=${compactionMetrics.projectedTurns}, projectedEvents=${compactionMetrics.projectedEvents}, projectedTokens=${compactionMetrics.projectedTokens}`;
     },
   });
 

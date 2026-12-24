@@ -169,37 +169,65 @@ export function inspectDshCli(env = process.env, profile = "desktop") {
 export function inspectProfile(profile, packageName, env = process.env) {
     const profileDir = getProfileDir(profile, env);
     const manifestPath = join(profileDir, "package.json");
+    const manifestExists = existsSync(manifestPath);
     let manifest = null;
-    try {
-        manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    }
-    catch {
-        manifest = null;
+    let manifestError = null;
+    if (manifestExists) {
+        try {
+            manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        }
+        catch (error) {
+            manifest = null;
+            manifestError = String(error?.message ?? error);
+        }
     }
     const dependencySpec = typeof manifest?.dependencies?.[packageName] === "string"
         ? manifest.dependencies[packageName]
         : null;
     const installedManifestPath = join(profileDir, "node_modules", packageName, "package.json");
     let installedVersion = null;
+    let installedManifest = null;
     if (existsSync(installedManifestPath)) {
         try {
-            installedVersion = JSON.parse(readFileSync(installedManifestPath, "utf8"))?.version ?? null;
+            installedManifest = JSON.parse(readFileSync(installedManifestPath, "utf8"));
+            installedVersion = installedManifest?.version ?? null;
         }
         catch {
             installedVersion = null;
+            installedManifest = null;
         }
     }
     const bundles = Array.isArray(manifest?.dsh?.profile?.bundles)
         ? manifest.dsh.profile.bundles
         : [];
+    const bundleNames = bundles.filter((bundle) => typeof bundle === "string");
+    const conflictingBundles = packageName === "dsh-memory-continuity"
+        ? bundleNames.filter(bundle => bundle === "graph-memory")
+        : [];
+    const installedPath = installedVersion ? join(profileDir, "node_modules", packageName) : null;
+    const missingRuntimeDependencies = [];
+    if (installedPath && installedManifest?.dependencies && typeof installedManifest.dependencies === "object") {
+        for (const dependency of Object.keys(installedManifest.dependencies).sort()) {
+            const candidates = [
+                join(installedPath, "node_modules", dependency, "package.json"),
+                join(profileDir, "node_modules", dependency, "package.json"),
+            ];
+            if (!candidates.some(candidate => existsSync(candidate))) {
+                missingRuntimeDependencies.push(dependency);
+            }
+        }
+    }
     return {
         profile,
         profileDir,
-        manifestExists: manifest !== null,
+        manifestExists,
+        manifestError,
         dependencySpec,
         installedVersion,
         bundleListed: bundles.includes(packageName),
-        installedPath: installedVersion ? join(profileDir, "node_modules", packageName) : null,
+        installedPath,
+        conflictingBundles,
+        missingRuntimeDependencies,
     };
 }
 export function listProfiles(env = process.env) {

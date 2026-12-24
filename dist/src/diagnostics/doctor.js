@@ -1,7 +1,7 @@
 /**
  * Non-destructive health check. `doctor` never writes files or database rows.
  */
-import { PLUGIN_NAME, PLUGIN_VERSION, MIN_NODE_VERSION, SUPPORTED_DSH_LABEL, evaluateCompatibility, parseVersion, compareVersions, } from "../compat/runtime.js";
+import { PLUGIN_NAME, PLUGIN_VERSION, MIN_NODE_VERSION, SUPPORTED_DSH_LABEL, describeDshApi, evaluateCompatibility, parseVersion, compareVersions, } from "../compat/runtime.js";
 import { defaultDatabasePath, inspectDshCli, inspectProfile } from "./environment.js";
 import { inspectDatabase, LATEST_SCHEMA_VERSION } from "./database.js";
 function check(id, title, status, detail, fixId) {
@@ -37,13 +37,17 @@ export function runDoctor(options = {}) {
             : compatibility.status === "supported"
                 ? "ok"
                 : "warn";
+        const api = describeDshApi(cli.version);
         const detail = cli.version
-            ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}）`
+            ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
             : `已找到 ${cli.path}，但${cli.error || "无法读取版本"}`;
         checks.push(check("dsh-version", "DSH 版本兼容性", status, detail));
     }
     if (!profileInfo.manifestExists) {
         checks.push(check("profile", "DSH Profile", "warn", `未找到 profile 清单：${profileInfo.profileDir}。请先打开一次 DSH Desktop 或初始化对应 profile。`));
+    }
+    else if (profileInfo.manifestError) {
+        checks.push(check("profile-manifest", "Profile 配置", "error", `profile ${profile} 的 package.json 无法解析：${profileInfo.manifestError}。请先修复配置；doctor 不会覆盖该文件。`));
     }
     else if (!profileInfo.dependencySpec) {
         checks.push(check("profile", "插件安装状态", "warn", `profile ${profile} 的 package.json 中未发现 ${PLUGIN_NAME}。可运行 dsh-context-manager install --profile ${profile}。`));
@@ -56,6 +60,12 @@ export function runDoctor(options = {}) {
         if (profileInfo.installedVersion !== PLUGIN_VERSION) {
             checks.push(check("plugin-version", "插件版本", "warn", `已安装 ${profileInfo.installedVersion}，当前 CLI 为 ${PLUGIN_VERSION}。请运行 dsh-context-manager upgrade 或对齐版本。`));
         }
+        if (profileInfo.missingRuntimeDependencies.length > 0) {
+            checks.push(check("plugin-dependencies", "插件运行依赖", "error", `已安装 ${PLUGIN_NAME}，但缺少运行依赖：${profileInfo.missingRuntimeDependencies.join("、")}。请重新安装插件，doctor 不会自动修改 node_modules。`));
+        }
+    }
+    if (profileInfo.conflictingBundles.length > 0) {
+        checks.push(check("memory-plugin-conflict", "记忆插件冲突", "error", `profile ${profile} 同时启用了 ${[PLUGIN_NAME, ...profileInfo.conflictingBundles].join(" 与 ")}。请只保留一个记忆插件，避免重复捕获和写入。`));
     }
     if (!database.exists) {
         checks.push(check("database-file", "记忆数据库", "info", database.parentExists
@@ -99,6 +109,9 @@ export function runDoctor(options = {}) {
         }
         if (database.turnMemories.expired > 0) {
             checks.push(check("expired-memories", "过期记忆", "info", `有 ${database.turnMemories.expired} 条已过期活动记忆；召回会跳过它们，原始问答仍保留。`));
+        }
+        if (database.turnMemories.duplicateCandidates > 0) {
+            checks.push(check("duplicate-memories", "重复记忆候选", "info", `发现 ${database.turnMemories.duplicateCandidates} 组可能重复的活动记忆（同一作用域与摘要）。仅作提示，不会自动合并或删除；请用 /memory supersede 或 /memory archive 人工处理。`));
         }
         checks.push(check("database-counts", "记忆与作业统计", "info", `记忆 ${database.turnMemories.total} 条（active ${database.turnMemories.active}）；消息 pending ${database.messages.pending} / succeeded ${database.messages.succeeded} / quarantined ${database.messages.quarantined}；作业 pending ${database.extractionJobs.pending} / running ${database.extractionJobs.running} / quarantined ${database.extractionJobs.quarantined}。`));
     }

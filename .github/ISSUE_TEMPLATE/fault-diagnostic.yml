@@ -1,0 +1,76 @@
+name: 故障诊断报告
+description: 提交 doctor 输出、运行环境和脱敏后的故障现象，便于定位兼容性或数据库问题
+title: "[诊断] "
+labels:
+  - diagnostics
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先查看兼容性矩阵和隐私说明。请移除 API Key、Cookie、个人路径、聊天记录、数据库和任务账本内容；安全漏洞请走私密报告入口。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 运行 `dsh-context-manager version` 的结果
+      placeholder: "1.0.0-beta.2"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH 版本
+      placeholder: "0.2.1-rc.5"
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js 版本
+      placeholder: "24.15.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统与安装形态
+      placeholder: "Windows 11 / DSH Desktop"
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 发生阶段
+      options:
+        - 安装或升级
+        - 插件加载或重载
+        - 新会话或项目绑定
+        - 记忆召回或抽取
+        - 上下文压缩
+        - 数据库迁移或修复
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象、错误信息和发生时间
+      description: 请说明是否可复现，以及最近一次可用的版本。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: doctor JSON 输出
+      description: 可粘贴 `dsh-context-manager doctor --profile <profile> --json` 的脱敏结果。
+      render: json
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认已移除 API Key、凭证、个人路径、聊天记录、数据库和任务账本内容
+          required: true
+        - label: 我确认这不是安全漏洞（安全漏洞请走私密渠道）
+          required: true

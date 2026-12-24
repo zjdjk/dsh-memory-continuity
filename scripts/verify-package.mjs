@@ -47,6 +47,7 @@ for (const required of [
   "dist/src/store/sqlite.js",
   "dist/src/cli/index.js",
   "dist/src/compat/runtime.js",
+  "dist/src/compat/dsh-session.js",
   "bin/dsh-context-manager.mjs",
   "dsh.ts",
   "cordis.patch.yml",

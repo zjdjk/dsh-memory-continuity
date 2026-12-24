@@ -9,6 +9,7 @@
  * gm_messages for extraction and source-backed recall.
  */
 import { dshMemorySource } from "./dsh-source.js";
+import { appendDshSessionEvent, readSessionEventsSync, } from "../compat/dsh-session.js";
 /** Read only public text blocks. Reasoning and tool payloads are not memory. */
 function visibleText(content) {
     if (typeof content === "string")
@@ -24,9 +25,7 @@ function visibleText(content) {
 }
 /** Read the immutable log through DSH's public API, with legacy compatibility. */
 function sessionEvents(session) {
-    if (typeof session.snapshotEvents === "function")
-        return session.snapshotEvents();
-    return Array.isArray(session.events) ? session.events : undefined;
+    return readSessionEventsSync(session) ?? undefined;
 }
 function hasVisibleAssistantText(event) {
     if (event?.type !== "assistant/message")
@@ -47,10 +46,10 @@ function hasVisibleAssistantText(event) {
  * clipping. Intermediate assistant steps, reasoning and tool traffic are
  * deliberately excluded.
  */
-export function projectDshCompletedTurnMemory(session, turn, turnEndSeq) {
+export function projectDshCompletedTurnMemory(session, turn, turnEndSeq, eventsOverride) {
     if (!Number.isInteger(turn) || turn < 1)
         return null;
-    const events = sessionEvents(session);
+    const events = eventsOverride ?? sessionEvents(session);
     if (!events)
         return null;
     const endSeq = Number.isInteger(turnEndSeq) ? Number(turnEndSeq) : events.length;
@@ -96,10 +95,10 @@ export function projectDshCompletedTurnMemory(session, turn, turnEndSeq) {
  * Select only the middle trace of a completed turn. The question and final
  * visible answer are deliberately excluded from the replacement range.
  */
-export function selectDshCompletedTurnTraceRange(session, turn, turnEndSeq) {
+export function selectDshCompletedTurnTraceRange(session, turn, turnEndSeq, eventsOverride) {
     if (!Number.isInteger(turn) || turn < 1)
         return null;
-    const events = sessionEvents(session);
+    const events = eventsOverride ?? sessionEvents(session);
     const surface = session.surface?.nodes;
     if (!Array.isArray(events) || !Array.isArray(surface))
         return null;
@@ -164,12 +163,12 @@ export function replaceDshCompletedTurnTrace(session, tokenMeter, range) {
             throw new Error(`DSH tokenMeter did not price surface seq ${seq}`);
         shadowedTokenCount += Number(price);
     }
-    const prune = session.append("compaction/prune", {
+    const prune = appendDshSessionEvent(session, "compaction/prune", {
         shadowedRange: { start: range.start, end: range.end },
         shadowedSeqs: [...range.shadowedSeqs],
         shadowedTokenCount,
     });
-    const replacement = session.append("user/message", {
+    const replacement = appendDshSessionEvent(session, "user/message", {
         id: `graph-memory-turn-trace:${String(session.id ?? "session")}:${range.turn}`,
         role: "user",
         source: dshMemorySource(),

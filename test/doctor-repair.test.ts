@@ -125,4 +125,95 @@ describe("doctor and safe repair", () => {
     expect(pins?.status).toBe("error");
     expect(pins?.detail).toContain("gm_session_project_pins");
   });
+
+  it("reports an unreadable profile manifest and conflicting memory bundles", () => {
+    const { home, env, dbPath } = fixture();
+    const profile = join(home, "profiles", "desktop");
+    writeFileSync(join(profile, "package.json"), "{ not-json");
+    const broken = runDoctor({ profile: "desktop", dbPath, env });
+    expect(broken.checks.find(item => item.id === "profile-manifest")?.status).toBe("error");
+
+    writeFileSync(join(profile, "package.json"), JSON.stringify({
+      dependencies: {
+        "dsh-memory-continuity": "1.0.0-beta.1",
+        "graph-memory": "1.6.0-beta.17",
+      },
+      dsh: { profile: { bundles: ["dsh-memory-continuity", "graph-memory"] } },
+    }));
+    const conflict = runDoctor({ profile: "desktop", dbPath, env });
+    const item = conflict.checks.find(check => check.id === "memory-plugin-conflict");
+    expect(item?.status).toBe("error");
+    expect(item?.detail).toContain("graph-memory");
+  });
+
+  it("reports a missing runtime dependency of the installed plugin", () => {
+    const { home, env, dbPath } = fixture();
+    const plugin = join(home, "profiles", "desktop", "node_modules", "dsh-memory-continuity");
+    writeFileSync(join(plugin, "package.json"), JSON.stringify({
+      name: "dsh-memory-continuity",
+      version: "1.0.0-beta.1",
+      dependencies: { "@sinclair/typebox": "^0.34.48" },
+    }));
+    const report = runDoctor({ profile: "desktop", dbPath, env });
+    const dependency = report.checks.find(item => item.id === "plugin-dependencies");
+    expect(dependency?.status).toBe("error");
+    expect(dependency?.detail).toContain("@sinclair/typebox");
+  });
+
+  it("reports duplicate active memory candidates without changing them", () => {
+    const { home, env, dbPath } = fixture();
+    mkdirSync(join(home, "data"), { recursive: true });
+    const db = openDb(dbPath);
+    const insert = db.prepare(`
+      INSERT INTO gm_turn_memories
+        (id, session_id, summary, outcome, created_at, updated_at,
+         scope_level, workspace_id, project_id, task_id, memory_status, confidence)
+      VALUES (?, 'dsh:s1', 'same summary', 'informational', 1, 1,
+              'unclassified', NULL, NULL, NULL, 'active', 1.0)
+    `);
+    insert.run("memory-a");
+    insert.run("memory-b");
+    db.close();
+    const report = runDoctor({ profile: "desktop", dbPath, env });
+    expect(report.facts.database.turnMemories.duplicateCandidates).toBe(1);
+    const item = report.checks.find(check => check.id === "duplicate-memories");
+    expect(item?.status).toBe("info");
+    expect(item?.detail).toContain("不会自动合并或删除");
+    const check = openDb(dbPath);
+    try {
+      expect((check.prepare("SELECT COUNT(*) AS count FROM gm_turn_memories").get() as any).count).toBe(2);
+    } finally {
+      check.close();
+    }
+  });
+
+  it("rolls back a failed repair from the pre-repair snapshot", () => {
+    const { home, env, dbPath } = fixture();
+    mkdirSync(join(home, "data"), { recursive: true });
+    const db = openDb(dbPath);
+    db.prepare(`
+      INSERT INTO gm_extraction_jobs
+        (session_id, turn_index, state, attempts, lease_owner, lease_until,
+         next_attempt_at, last_error, created_at, updated_at)
+      VALUES ('s1', 1, 'running', 1, 'old-worker', 1, NULL, NULL, 1, 1)
+    `).run();
+    db.exec(`
+      CREATE TRIGGER fail_reclaim BEFORE UPDATE ON gm_extraction_jobs
+      BEGIN SELECT RAISE(ABORT, 'forced repair failure'); END;
+    `);
+    db.close();
+
+    const report = runDoctor({ profile: "desktop", dbPath, env, now: 1000 });
+    const backup = join(home, "repair-snapshot.db");
+    const result = applySafeRepairs(report, { backupPath: backup, now: 1000 });
+    expect(result.rolledBack).toBe(true);
+    expect(result.skipped[0]?.reason).toContain("已从修复前快照恢复数据库");
+    const check = openDb(dbPath);
+    try {
+      expect((check.prepare("SELECT state, lease_owner FROM gm_extraction_jobs").get() as any))
+        .toMatchObject({ state: "running", lease_owner: "old-worker" });
+    } finally {
+      check.close();
+    }
+  });
 });

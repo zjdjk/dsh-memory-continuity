@@ -22,7 +22,7 @@ export interface DatabaseFacts {
   hasFts5: boolean;
   hasProjectPinTable: boolean;
   messages: { pending: number; succeeded: number; quarantined: number; total: number };
-  turnMemories: { total: number; active: number; expired: number };
+  turnMemories: { total: number; active: number; expired: number; duplicateCandidates: number };
   extractionJobs: { pending: number; running: number; succeeded: number; quarantined: number; staleLeases: number };
   error: string | null;
 }
@@ -64,7 +64,7 @@ export function inspectDatabase(pathInput: string, now = Date.now()): DatabaseFa
     hasFts5: false,
     hasProjectPinTable: false,
     messages: { pending: 0, succeeded: 0, quarantined: 0, total: 0 },
-    turnMemories: { total: 0, active: 0, expired: 0 },
+    turnMemories: { total: 0, active: 0, expired: 0, duplicateCandidates: 0 },
     extractionJobs: { pending: 0, running: 0, succeeded: 0, quarantined: 0, staleLeases: 0 },
     error: null,
   };
@@ -120,7 +120,24 @@ export function inspectDatabase(pathInput: string, now = Date.now()): DatabaseFa
       total: count(db, "gm_turn_memories"),
       active: count(db, "gm_turn_memories", "memory_status='active'"),
       expired: count(db, "gm_turn_memories", "memory_status='active' AND valid_until IS NOT NULL AND valid_until <= ?", now),
+      duplicateCandidates: 0,
     };
+    try {
+      const duplicates = db.prepare(`
+        SELECT COUNT(*) AS count FROM (
+          SELECT 1
+          FROM gm_turn_memories
+          WHERE memory_status='active'
+          GROUP BY scope_level, COALESCE(workspace_id, ''), COALESCE(project_id, ''),
+                   COALESCE(task_id, ''), summary
+          HAVING COUNT(*) > 1
+        )
+      `).get() as any;
+      facts.turnMemories.duplicateCandidates = Number(duplicates?.count ?? 0);
+    } catch {
+      // Pre-v17 databases may not have the scope/status columns yet.
+      facts.turnMemories.duplicateCandidates = 0;
+    }
     facts.extractionJobs = {
       pending: count(db, "gm_extraction_jobs", "state='pending'"),
       running: count(db, "gm_extraction_jobs", "state='running'"),

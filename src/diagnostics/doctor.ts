@@ -6,6 +6,7 @@ import {
   PLUGIN_VERSION,
   MIN_NODE_VERSION,
   SUPPORTED_DSH_LABEL,
+  describeDshApi,
   evaluateCompatibility,
   parseVersion,
   compareVersions,
@@ -84,8 +85,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       : compatibility.status === "supported"
         ? "ok"
         : "warn";
+    const api = describeDshApi(cli.version);
     const detail = cli.version
-      ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}）`
+      ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
       : `已找到 ${cli.path}，但${cli.error || "无法读取版本"}`;
     checks.push(check("dsh-version", "DSH 版本兼容性", status, detail));
   }
@@ -96,6 +98,13 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       "DSH Profile",
       "warn",
       `未找到 profile 清单：${profileInfo.profileDir}。请先打开一次 DSH Desktop 或初始化对应 profile。`,
+    ));
+  } else if (profileInfo.manifestError) {
+    checks.push(check(
+      "profile-manifest",
+      "Profile 配置",
+      "error",
+      `profile ${profile} 的 package.json 无法解析：${profileInfo.manifestError}。请先修复配置；doctor 不会覆盖该文件。`,
     ));
   } else if (!profileInfo.dependencySpec) {
     checks.push(check(
@@ -126,6 +135,23 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         `已安装 ${profileInfo.installedVersion}，当前 CLI 为 ${PLUGIN_VERSION}。请运行 dsh-context-manager upgrade 或对齐版本。`,
       ));
     }
+    if (profileInfo.missingRuntimeDependencies.length > 0) {
+      checks.push(check(
+        "plugin-dependencies",
+        "插件运行依赖",
+        "error",
+        `已安装 ${PLUGIN_NAME}，但缺少运行依赖：${profileInfo.missingRuntimeDependencies.join("、")}。请重新安装插件，doctor 不会自动修改 node_modules。`,
+      ));
+    }
+  }
+
+  if (profileInfo.conflictingBundles.length > 0) {
+    checks.push(check(
+      "memory-plugin-conflict",
+      "记忆插件冲突",
+      "error",
+      `profile ${profile} 同时启用了 ${[PLUGIN_NAME, ...profileInfo.conflictingBundles].join(" 与 ")}。请只保留一个记忆插件，避免重复捕获和写入。`,
+    ));
   }
 
   if (!database.exists) {
@@ -210,6 +236,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         "过期记忆",
         "info",
         `有 ${database.turnMemories.expired} 条已过期活动记忆；召回会跳过它们，原始问答仍保留。`,
+      ));
+    }
+    if (database.turnMemories.duplicateCandidates > 0) {
+      checks.push(check(
+        "duplicate-memories",
+        "重复记忆候选",
+        "info",
+        `发现 ${database.turnMemories.duplicateCandidates} 组可能重复的活动记忆（同一作用域与摘要）。仅作提示，不会自动合并或删除；请用 /memory supersede 或 /memory archive 人工处理。`,
       ));
     }
     checks.push(check(

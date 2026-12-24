@@ -19,10 +19,13 @@ export interface ProfilePluginInfo {
   profile: string;
   profileDir: string;
   manifestExists: boolean;
+  manifestError: string | null;
   dependencySpec: string | null;
   installedVersion: string | null;
   bundleListed: boolean;
   installedPath: string | null;
+  conflictingBundles: string[];
+  missingRuntimeDependencies: string[];
 }
 
 function isWindows(): boolean {
@@ -198,35 +201,63 @@ export function inspectProfile(
 ): ProfilePluginInfo {
   const profileDir = getProfileDir(profile, env);
   const manifestPath = join(profileDir, "package.json");
+  const manifestExists = existsSync(manifestPath);
   let manifest: any = null;
-  try {
-    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  } catch {
-    manifest = null;
+  let manifestError: string | null = null;
+  if (manifestExists) {
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    } catch (error: any) {
+      manifest = null;
+      manifestError = String(error?.message ?? error);
+    }
   }
   const dependencySpec = typeof manifest?.dependencies?.[packageName] === "string"
     ? manifest.dependencies[packageName]
     : null;
   const installedManifestPath = join(profileDir, "node_modules", packageName, "package.json");
   let installedVersion: string | null = null;
+  let installedManifest: any = null;
   if (existsSync(installedManifestPath)) {
     try {
-      installedVersion = JSON.parse(readFileSync(installedManifestPath, "utf8"))?.version ?? null;
+      installedManifest = JSON.parse(readFileSync(installedManifestPath, "utf8"));
+      installedVersion = installedManifest?.version ?? null;
     } catch {
       installedVersion = null;
+      installedManifest = null;
     }
   }
   const bundles: unknown[] = Array.isArray(manifest?.dsh?.profile?.bundles)
     ? manifest.dsh.profile.bundles
     : [];
+  const bundleNames = bundles.filter((bundle): bundle is string => typeof bundle === "string");
+  const conflictingBundles = packageName === "dsh-memory-continuity"
+    ? bundleNames.filter(bundle => bundle === "graph-memory")
+    : [];
+  const installedPath = installedVersion ? join(profileDir, "node_modules", packageName) : null;
+  const missingRuntimeDependencies: string[] = [];
+  if (installedPath && installedManifest?.dependencies && typeof installedManifest.dependencies === "object") {
+    for (const dependency of Object.keys(installedManifest.dependencies).sort()) {
+      const candidates = [
+        join(installedPath, "node_modules", dependency, "package.json"),
+        join(profileDir, "node_modules", dependency, "package.json"),
+      ];
+      if (!candidates.some(candidate => existsSync(candidate))) {
+        missingRuntimeDependencies.push(dependency);
+      }
+    }
+  }
   return {
     profile,
     profileDir,
-    manifestExists: manifest !== null,
+    manifestExists,
+    manifestError,
     dependencySpec,
     installedVersion,
     bundleListed: bundles.includes(packageName),
-    installedPath: installedVersion ? join(profileDir, "node_modules", packageName) : null,
+    installedPath,
+    conflictingBundles,
+    missingRuntimeDependencies,
   };
 }
 

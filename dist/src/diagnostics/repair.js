@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "../store/sqlite.js";
 import { openDb } from "../store/db.js";
 import { inspectDatabase } from "./database.js";
+import { restoreDatabaseSnapshot } from "./migration.js";
 function uniqueActions(actions) {
     const seen = new Set();
     return actions.filter(action => {
@@ -92,7 +93,7 @@ export function applySafeRepairs(report, options = {}) {
 }
 export function applySafeRepairsFromFacts(database, options = {}) {
     const actions = planRepairsFromFacts(database);
-    const result = { applied: [], skipped: [], backupPath: null };
+    const result = { applied: [], skipped: [], backupPath: null, rolledBack: false };
     if (!actions.length)
         return result;
     const choosesDbWrite = actions.some(action => action.id === "initialize-database" || action.id === "reclaim-stale-extraction-leases");
@@ -120,7 +121,24 @@ export function applySafeRepairsFromFacts(database, options = {}) {
             }
         }
         catch (error) {
-            result.skipped.push({ id: action.id, reason: String(error?.message ?? error) });
+            const reason = String(error?.message ?? error);
+            if (result.backupPath) {
+                try {
+                    restoreDatabaseSnapshot(database.path, result.backupPath);
+                    result.rolledBack = true;
+                    result.skipped.push({ id: action.id, reason: `${reason}；已从修复前快照恢复数据库` });
+                }
+                catch (rollbackError) {
+                    result.skipped.push({
+                        id: action.id,
+                        reason: `${reason}；自动回滚失败，请运行 rollback --backup ${result.backupPath} --yes：${String(rollbackError?.message ?? rollbackError)}`,
+                    });
+                }
+            }
+            else {
+                result.skipped.push({ id: action.id, reason });
+            }
+            break;
         }
     }
     return result;

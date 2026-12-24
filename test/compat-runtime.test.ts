@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  checkDshNodeRequirement,
   classifyDshVersion,
   compareVersions,
+  describeDshApi,
   detectDshVersion,
   evaluateCompatibility,
   parseVersion,
@@ -29,7 +31,9 @@ describe("DSH compatibility boundary", () => {
     expect(classifyDshVersion("0.2.0").support).toBe("theoretical");
     expect(classifyDshVersion("0.1.7").support).toBe("theoretical");
     expect(classifyDshVersion("0.1.6").support).toBe("unsupported");
-    expect(classifyDshVersion("0.3.0-rc.1").support).toBe("unsupported");
+    expect(classifyDshVersion("0.2.2-rc.5").support).toBe("theoretical");
+    expect(classifyDshVersion("0.3.0-rc.1").support).toBe("theoretical");
+    expect(classifyDshVersion("0.4.0-alpha.1").support).toBe("unsupported");
     expect(classifyDshVersion(null).support).toBe("unknown");
   });
 
@@ -46,6 +50,51 @@ describe("DSH compatibility boundary", () => {
       nodeVersion: "24.21.0",
       dshVersion: "0.3.0-rc.1",
     }).status).toBe("unsupported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.8.0",
+      dshVersion: "0.2.2-rc.5",
+    }).status).toBe("unsupported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.9.0",
+      dshVersion: "0.2.2-rc.5",
+    }).status).toBe("compatible");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.15.0",
+      dshVersion: "0.2.3-alpha.4",
+    }).status).toBe("unsupported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.22.3",
+      dshVersion: "0.3.0-rc.5",
+    }).status).toBe("compatible");
+    expect(evaluateCompatibility({
+      nodeVersion: "26.13.1",
+      dshVersion: "0.3.0-rc.5",
+    }).status).toBe("compatible");
+  });
+
+  it("maps public interface generations without claiming real host verification", () => {
+    expect(describeDshApi("0.2.1-rc.5")).toMatchObject({
+      generation: "0.1.x-0.2.1",
+      sessionRead: "snapshot-events",
+      batchAppend: false,
+      readonlyView: false,
+    });
+    expect(describeDshApi("0.2.2-rc.5")).toMatchObject({
+      generation: "0.2.2",
+      sessionRead: "snapshot-events",
+      batchAppend: true,
+      readonlyView: false,
+    });
+    expect(describeDshApi("0.2.3-alpha.4")).toMatchObject({
+      generation: "0.2.3+",
+      sessionRead: "async-read-events",
+      batchAppend: true,
+      readonlyView: true,
+    });
+    expect(describeDshApi("0.3.0-rc.5").sessionRead).toBe("async-read-events");
+    expect(checkDshNodeRequirement("24.15.0", "0.3.0-rc.5").ok).toBe(false);
+    expect(checkDshNodeRequirement("24.22.3", "0.3.0-rc.5").ok).toBe(true);
+    expect(checkDshNodeRequirement("26.13.1", "0.3.0-rc.5").ok).toBe(true);
   });
 
   it("reads explicit and packaged version signals without private imports", () => {

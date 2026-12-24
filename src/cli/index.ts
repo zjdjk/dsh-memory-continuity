@@ -228,7 +228,7 @@ async function ledgerCommand(parsed: Parsed): Promise<number> {
 
 async function repairCommand(parsed: Parsed): Promise<number> {
   const profile = profileOf(parsed);
-  const dbPath = stringFlag(parsed, "db", defaultDatabasePath());
+  const dbPath = stringFlag(parsed, "db", defaultDatabasePath()) ?? defaultDatabasePath();
   const report = runDoctor({ profile, dbPath });
   const actions = planRepairs(report);
   if (boolFlag(parsed, "json")) printJson({ report, actions });
@@ -245,22 +245,34 @@ async function repairCommand(parsed: Parsed): Promise<number> {
     return report.summary.error > 0 ? 1 : 0;
   }
   if (!actions.length) return 0;
+  let backupPath = stringFlag(parsed, "backup") ?? null;
+  // A write to an existing database always needs a restorable boundary. The
+  // default is one adjacent snapshot for this repair, not a rolling backup set.
+  const writesExistingDb = report.facts.database.exists
+    && actions.some(action => action.id === "reclaim-stale-extraction-leases");
+  if (writesExistingDb && !backupPath) {
+    backupPath = join(dirname(dbPath), `${basename(dbPath)}.pre-repair-${Date.now()}.db`);
+    if (!boolFlag(parsed, "json")) {
+      process.stdout.write(`\n将为本次数据库修复创建恢复快照：${backupPath}\n`);
+    }
+  }
   if (!boolFlag(parsed, "yes")) {
     if (!await confirm("将执行上述低风险修复。是否继续？")) {
       process.stdout.write("已取消。\n");
       return 1;
     }
   }
-  const result = applySafeRepairs(report, { backupPath: stringFlag(parsed, "backup") ?? null });
+  const result = applySafeRepairs(report, { backupPath });
   if (boolFlag(parsed, "json")) printJson(result);
   else {
     for (const item of result.applied) process.stdout.write(`已修复：${item.id} — ${item.detail}\n`);
     for (const item of result.skipped) process.stdout.write(`未执行：${item.id} — ${item.reason}\n`);
     if (result.backupPath) process.stdout.write(`修复前快照：${result.backupPath}\n`);
+    if (result.rolledBack) process.stdout.write("修复失败，已自动回滚到修复前快照。\n");
     const after = runDoctor({ profile, dbPath });
     process.stdout.write(`\n${formatDoctorReport(after)}`);
   }
-  return 0;
+  return result.rolledBack ? 1 : 0;
 }
 
 async function migrateCommand(parsed: Parsed): Promise<number> {

@@ -2,7 +2,7 @@
 
 让 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 在新窗口、重启和长对话压缩之后，仍能准确接续同一个项目：不重新解释背景，不混入其他项目的记忆，不忘记已经确认的决定和失败过的做法。
 
-> 当前版本为 `v1.0.0-beta.2`，已通过 GitHub Pre-release 分发；npm 尚未发布。隔离桌面端真实模型问答、双窗口隔离、任务恢复、插件重载、v18→v19 迁移和回滚已完成；正式个人 profile 尚未切换。
+> 当前公开发布版本为 `v1.0.0-beta.2`，已通过 GitHub Pre-release 分发；npm 尚未发布。本仓库当前分支包含尚未发布的第三阶段兼容性与安全维护改动（建议版本 `v1.0.0-beta.3`）。隔离桌面端真实模型问答、双窗口隔离、任务恢复、插件重载、v18→v19 迁移和回滚已完成；正式个人 profile 尚未切换。
 
 > 安装包名称为 `dsh-memory-continuity`，命令为 `dsh-context-manager`。`dsh-context-manager` 在 npm 上已有同名项目，因此本项目使用不同的 npm 包名。
 
@@ -27,19 +27,20 @@ DSH Context Manager 在 **不修改 DSH 原生会话日志** 的前提下，把�
 - **DSH_HOME 隔离**：默认数据库、插件配置和 `workspace.json` 工作区注册表都按当前 `DSH_HOME` 解析，临时 profile 不会读到真实 `~/.dsh`。
 - **任务账本与完整恢复块**：读取工作区根目录 `TASKS.json`，输出已确认决策、已完成步骤、失败经验、下一步和必要文件。任务状态以账本为唯一权威来源。
 - **上下文压缩与重要信息保留**：保留最近若干个已完成问答轮次；更早的模型可见历史折叠为固定大小的归档标记，原始事件和问答仍保存在本地数据库。保留 `startsRequestSeries` 等下游 `agent/pre-step` 决策字段。
+- **多代 DSH 会话接口适配**：0.2.1 使用同步 `snapshotEvents()`；0.2.2 兼容批量 `append(inputs)`；0.2.3/0.3.x 优先使用异步 `readEvents()` 和 `readonlyView()`，并保留兼容读取回退。启动与轮次捕获不依赖私有会话字段。
 - **记忆纠错与过期**：支持归档、替代、设置有效期、核验和手动重试；过期、被替代和已归档记忆不会进入普通召回。
 - **异步抽取与有限重试**：完整问答在后台抽取为简洁摘要；作业带租约、退避和隔离终态。达到重试上限或输出契约失败后停止自动重试，等待显式处理。
-- **兼容性检查与自诊断**：检测 Node.js、DSH、插件版本和依赖状态；缺少 `tools.register`、`llm.stream`、`ctx.on` 或 `ctx.effect` 时在打开数据库前安全停止；`doctor` 只读检查数据库、配置和抽取队列；`repair` 默认只预览，显式确认后才执行低风险修复。
+- **兼容性检查与自诊断**：检测 Node.js、DSH、插件版本和依赖状态；缺少 `tools.register`、`llm.stream`、`ctx.on` 或 `ctx.effect` 时在打开数据库前安全停止；`doctor` 只读检查 Profile 配置、另一记忆插件冲突、运行依赖缺失、数据库完整性、schema、FTS5、抽取队列、过期记忆和重复记忆候选；`repair` 默认只预览，显式确认后才执行低风险修复，写库前创建恢复快照，失败时自动回滚。
 - **任务账本并发写入器**：独占锁、revision 校验、临时文件 fsync 与原子替换，避免多个窗口互相覆盖。
 
 ## 环境要求
 
 - Node.js **22.13+**
-- DeepSeek Harness **0.1.7 – 0.2.x**（当前实测组合：DSH `0.2.1-rc.5`、Node.js 24.15 / 24.21、Windows 11 / DSH Desktop；Node.js 22.24 已跑自动化测试）
-- DSH 0.2.2 要求 Node.js >= 24.9；DSH 0.2.3/0.3.0 要求 Node `^24.22.3 || >=26.13.1`，并且 0.2.2/0.2.3 在本分支仅做过接口审查、尚未做真实 Desktop 会话验收。
-- DSH `0.3.0` 及更高版本暂不自动放行，需等待对应版本实测和接口迁移。
+- DeepSeek Harness **0.1.7 – 0.3.x**（当前实测组合：DSH `0.2.1-rc.5`、Node.js 24.15 / 24.21、Windows 11 / DSH Desktop；Node.js 22.24 已跑自动化测试）
+- DSH 0.2.2 要求 Node.js >= 24.9；DSH 0.2.3/0.3.x 要求 Node `^24.22.3 || >=26.13.1`。0.2.2/0.2.3/0.3.x 已完成发布包接口审查与适配层模拟测试，尚未做真实 Desktop 会话验收，因此只标记为理论兼容并给出警告。
+- DSH `0.4.0` 及更高版本暂不自动放行，需等待对应版本实测和接口迁移。
 
-完整矩阵与验证边界见 [兼容性矩阵](./docs/兼容性矩阵.md)。**已在隔离环境中完成真实模型问答与桌面端验收**，详见矩阵；真实 DSH 0.2.2+ 和 Linux/macOS 仍未实测。
+完整矩阵与验证边界见 [兼容性矩阵](./docs/兼容性矩阵.md)。**已在隔离环境中完成真实模型问答与桌面端验收**，详见矩阵；真实 DSH 0.2.2–0.3.x 和 Linux/macOS 仍未实测。
 
 ## 安装
 
@@ -152,8 +153,8 @@ dsh-context-manager repair --profile desktop
 dsh-context-manager repair --profile desktop --apply --yes --backup ./context.before-repair.db
 ```
 
-- `doctor` 只读：检查 DSH/Node 版本、插件安装、数据库完整性、schema、FTS5、抽取队列和过期记忆。
-- `repair` 默认只输出修复预览。只有显式 `--apply` 且确认后才处理低风险项：创建数据目录、初始化空数据库、回收过期抽取租约。
+- `doctor` 只读：检查 DSH/Node 版本、Profile 清单是否可解析、插件安装与运行依赖、是否同时启用了 `graph-memory`、数据库完整性、schema、FTS5、抽取队列、过期记忆和重复记忆候选。
+- `repair` 默认只输出修复预览。只有显式 `--apply` 且确认后才处理低风险项：创建数据目录、初始化空数据库、回收过期抽取租约。写入已有数据库前自动创建一次修复快照；任一步失败时从该快照恢复并返回失败状态。
 - 旧 schema 不会被插件静默迁移。确认后再执行：
 
 ```bash
@@ -220,6 +221,7 @@ $DSH_HOME/dsh-memory-continuity/context.db
 ```bash
 npm ci
 npm run build
+npm run test:compat
 npm test
 npm run typecheck
 npm run verify:package

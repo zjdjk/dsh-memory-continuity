@@ -2,7 +2,7 @@
 
 Make [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) pick up the same project accurately in a new window, after a restart, or after long-context compaction: no re-explaining the background, no memories leaking in from another project, and no forgotten decisions or failed approaches.
 
-> The current version is `v1.0.0-beta.2`, distributed as a GitHub Pre-release; npm is not published. Isolated desktop real-model Q/A, two-window isolation, task recovery, plugin reload, v18→v19 migration and rollback have passed. The personal production profile has not been switched.
+> The current public release is `v1.0.0-beta.2`, distributed as a GitHub Pre-release; npm is not published. This branch contains unreleased stage-three compatibility and maintenance work (proposed version `v1.0.0-beta.3`). Isolated desktop real-model Q/A, two-window isolation, task recovery, plugin reload, v18→v19 migration and rollback have passed. The personal production profile has not been switched.
 
 > The npm package name is `dsh-memory-continuity` and the command is `dsh-context-manager`. The npm name `dsh-context-manager` is already used by other projects, so this project uses a distinct package name.
 
@@ -27,19 +27,20 @@ It does not replace DSH sessions or take over model credentials: DSH owns the ra
 - **DSH_HOME isolation**: the default database, plugin config and `workspace.json` registry all use the active `DSH_HOME`, so an isolated profile never reads the real `~/.dsh`.
 - **Task continuity**: reads the workspace-root `TASKS.json` and renders a compact recovery block with confirmed decisions, completed steps, failed approaches, next actions and required files. The ledger is authoritative.
 - **Model-surface compaction**: keeps the newest completed Q/A turns and replaces older provider-visible history with a constant-size archive marker. Raw events remain durable. Downstream `agent/pre-step` fields such as `startsRequestSeries` are preserved.
+- **Multi-generation Session API adapter**: DSH 0.2.1 uses synchronous `snapshotEvents()`; 0.2.2 supports batch `append(inputs)`; 0.2.3/0.3.x prefer asynchronous `readEvents()` and `readonlyView()` with compatibility fallbacks. Capture and startup never depend on private session fields.
 - **Correction and expiry**: archive, supersede, set validity, verify and retry. Expired/superseded/archived records are excluded from normal recall.
 - **Durable extraction jobs**: one completed turn produces one compact summary via a background model call, with leases, backoff and a quarantined terminal state. Automatic retries stop at a bounded limit; manual retry remains available.
-- **Diagnostics and repair**: `doctor` is read-only; `repair` previews before writing and executes only low-risk fixes after explicit confirmation. The adapter stops before opening the database when `tools.register`, `llm.stream`, `ctx.on` or `ctx.effect` is missing. Schema migration requires confirmation, creates a snapshot and verifies data fingerprints.
+- **Diagnostics and repair**: `doctor` is read-only and checks Profile manifest parsing, conflicting memory plugins, missing runtime dependencies, database integrity, schema, FTS5, extraction queue, expired memories and duplicate candidates. `repair` previews before writing and executes only low-risk fixes after explicit confirmation; writes to an existing database take one pre-repair snapshot and roll back on failure. Schema migration requires confirmation, creates a snapshot and verifies data fingerprints.
 - **Concurrent ledger writer**: exclusive lock, revision check, fsync and atomic rename.
 
 ## Requirements
 
 - Node.js **22.13+**
-- DeepSeek Harness **0.1.7 – 0.2.x** (validated pair: DSH `0.2.1-rc.5`, Node.js 24.15 / 24.21, Windows 11 / DSH Desktop; Node.js 22.24 has run the full automated suite)
-- DSH 0.2.2 requires Node.js >= 24.9; DSH 0.2.3/0.3.0 require Node `^24.22.3 || >=26.13.1`. DSH 0.2.2/0.2.3 have only had interface review in this branch, not a real Desktop session.
-- DSH `0.3.0` and newer are blocked until explicitly tested and API migration lands.
+- DeepSeek Harness **0.1.7 – 0.3.x** (validated pair: DSH `0.2.1-rc.5`, Node.js 24.15 / 24.21, Windows 11 / DSH Desktop; Node.js 22.24 has run the full automated suite)
+- DSH 0.2.2 requires Node.js >= 24.9; DSH 0.2.3/0.3.x require Node `^24.22.3 || >=26.13.1`. DSH 0.2.2/0.2.3/0.3.x have package-interface review and adapter simulation tests, but no real Desktop session; they remain theoretical with a warning.
+- DSH `0.4.0` and newer are blocked until explicitly tested and API migration lands.
 
-See [compatibility matrix](./docs/兼容性矩阵.md) for evidence and limits. **Real-model Q/A and desktop acceptance in an isolated environment are complete**; DSH 0.2.2+ and Linux/macOS remain untested.
+See [compatibility matrix](./docs/兼容性矩阵.md) for evidence and limits. **Real-model Q/A and desktop acceptance in an isolated environment are complete**; real DSH 0.2.2–0.3.x and Linux/macOS remain untested.
 
 ## Install
 
@@ -122,7 +123,7 @@ dsh-context-manager repair --profile desktop
 dsh-context-manager repair --profile desktop --apply --yes --backup ./context.before-repair.db
 ```
 
-`doctor` is read-only. `repair` prints a plan unless `--apply` is given. Low-risk actions include creating the data directory, initializing an empty database and reclaiming expired extraction leases.
+`doctor` is read-only and checks Profile manifest parsing, conflicting memory plugins, installed runtime dependencies, database integrity, schema, FTS5, extraction jobs, expired memories and duplicate candidates. `repair` prints a plan unless `--apply` is given. Low-risk actions include creating the data directory, initializing an empty database and reclaiming expired extraction leases. A repair that writes an existing database creates one pre-repair snapshot and rolls back from it when an action fails.
 
 An older schema is not migrated silently by the plugin. Confirm and create a snapshot first:
 
@@ -177,6 +178,7 @@ Remove API keys, cookies, personal paths, chat logs, databases and task ledgers 
 ```bash
 npm ci
 npm run build
+npm run test:compat
 npm test
 npm run typecheck
 npm run verify:package

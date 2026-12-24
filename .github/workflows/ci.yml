@@ -24,8 +24,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm run build
+      - run: npm run test:compat
       - run: npm test
       - run: npm run verify:package
         env:

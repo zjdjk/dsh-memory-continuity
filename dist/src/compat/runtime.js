@@ -13,8 +13,76 @@ export const PLUGIN_NAME = "dsh-memory-continuity";
 export const PLUGIN_VERSION = "1.0.0-beta.2";
 export const MIN_NODE_VERSION = "22.13.0";
 export const TESTED_DSH_VERSIONS = ["0.2.1-rc.5"];
-export const SUPPORTED_DSH_RANGE = ">=0.1.7 <0.3.0-0";
-export const SUPPORTED_DSH_LABEL = "DSH 0.1.7–0.2.x（0.2.1-rc.5 已实测）";
+export const SUPPORTED_DSH_RANGE = ">=0.1.7 <0.4.0-0";
+export const SUPPORTED_DSH_LABEL = "DSH 0.1.7–0.3.x（0.2.1-rc.5 已实测；0.2.2–0.3.x 仅接口适配）";
+/**
+ * Public-interface generation table derived from the published package
+ * declarations. Runtime code still feature-detects each method; this table is
+ * for diagnostics and the compatibility matrix.
+ */
+export function describeDshApi(version) {
+    if (!version || !parseVersion(version)) {
+        return {
+            version: version ?? null,
+            generation: "unknown",
+            sessionRead: "unknown",
+            batchAppend: false,
+            readonlyView: false,
+            description: "无法读取 DSH 版本；启动前将按插件公开接口进行能力探测。",
+        };
+    }
+    if (compareVersions(version, "0.2.3-0") >= 0) {
+        return {
+            version,
+            generation: "0.2.3+",
+            sessionRead: "async-read-events",
+            batchAppend: true,
+            readonlyView: true,
+            description: "优先使用 readEvents()/readonlyView()，保留 snapshotEvents() 兼容回退。",
+        };
+    }
+    if (compareVersions(version, "0.2.2-0") >= 0) {
+        return {
+            version,
+            generation: "0.2.2",
+            sessionRead: "snapshot-events",
+            batchAppend: true,
+            readonlyView: false,
+            description: "使用 snapshotEvents() 读取事件，兼容批量 append(inputs) 与单事件 append。",
+        };
+    }
+    return {
+        version,
+        generation: "0.1.x-0.2.1",
+        sessionRead: "snapshot-events",
+        batchAppend: false,
+        readonlyView: false,
+        description: "使用 snapshotEvents() 与单事件 append(type, data, options)。",
+    };
+}
+/**
+ * DSH 0.2.2+ raised the host's own Node.js floor. A plugin can still support
+ * Node 22.13 for older DSH hosts, but an older Node cannot run a newer host.
+ */
+export function checkDshNodeRequirement(nodeVersion, dshVersion) {
+    if (!nodeVersion || !parseVersion(nodeVersion) || !dshVersion || !parseVersion(dshVersion)) {
+        return { ok: true, reason: null };
+    }
+    if (compareVersions(dshVersion, "0.2.3-0") >= 0) {
+        const nodeParsed = parseVersion(nodeVersion);
+        const supported = (compareVersions(nodeVersion, "24.22.3") >= 0 && nodeParsed.major === 24)
+            || compareVersions(nodeVersion, "26.13.1") >= 0;
+        return supported
+            ? { ok: true, reason: null }
+            : { ok: false, reason: `DSH ${dshVersion} 要求 Node.js ^24.22.3 或 >=26.13.1；当前为 ${nodeVersion}。` };
+    }
+    if (compareVersions(dshVersion, "0.2.2-0") >= 0) {
+        return compareVersions(nodeVersion, "24.9.0") >= 0
+            ? { ok: true, reason: null }
+            : { ok: false, reason: `DSH ${dshVersion} 要求 Node.js >=24.9.0；当前为 ${nodeVersion}。` };
+    }
+    return { ok: true, reason: null };
+}
 export function parseVersion(input) {
     if (typeof input !== "string")
         return null;
@@ -90,10 +158,10 @@ export function classifyDshVersion(version) {
             reason: `DSH ${version} 属于本版本实测组合。`,
         };
     }
-    if (compareVersions(version, "0.1.7") >= 0 && compareVersions(version, "0.3.0-0") < 0) {
+    if (compareVersions(version, "0.1.7") >= 0 && compareVersions(version, "0.4.0-0") < 0) {
         return {
             support: "theoretical",
-            reason: `DSH ${version} 位于兼容区间 ${SUPPORTED_DSH_RANGE}，但未进入本版本实测矩阵。`,
+            reason: `DSH ${version} 位于接口适配区间 ${SUPPORTED_DSH_RANGE}，但未进入本版本真实桌面实测矩阵。`,
         };
     }
     if (compareVersions(version, "0.1.7") < 0) {
@@ -213,6 +281,9 @@ export function evaluateCompatibility(input) {
     const blockers = [];
     if (!nodeOk)
         blockers.push(`Node.js ${input.nodeVersion} 低于最低要求 ${MIN_NODE_VERSION}。`);
+    const dshNode = checkDshNodeRequirement(input.nodeVersion, input.dshVersion);
+    if (!dshNode.ok && dshNode.reason)
+        blockers.push(dshNode.reason);
     if (dsh.support === "theoretical")
         warnings.push(dsh.reason);
     if (dsh.support === "unknown")

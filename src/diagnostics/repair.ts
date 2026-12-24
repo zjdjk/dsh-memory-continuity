@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "../store/sqlite.ts";
 import { openDb } from "../store/db.ts";
 import { inspectDatabase, type DatabaseFacts } from "./database.ts";
+import { restoreDatabaseSnapshot } from "./migration.ts";
 import type { DoctorReport } from "./doctor.ts";
 
 export type RepairRisk = "low";
@@ -26,6 +27,7 @@ export interface RepairResult {
   applied: Array<{ id: RepairAction["id"]; detail: string }>;
   skipped: Array<{ id: RepairAction["id"]; reason: string }>;
   backupPath: string | null;
+  rolledBack: boolean;
 }
 
 function uniqueActions(actions: RepairAction[]): RepairAction[] {
@@ -117,7 +119,7 @@ export function applySafeRepairsFromFacts(
   options: ApplyRepairsOptions = {},
 ): RepairResult {
   const actions = planRepairsFromFacts(database);
-  const result: RepairResult = { applied: [], skipped: [], backupPath: null };
+  const result: RepairResult = { applied: [], skipped: [], backupPath: null, rolledBack: false };
   if (!actions.length) return result;
 
   const choosesDbWrite = actions.some(action =>
@@ -144,7 +146,22 @@ export function applySafeRepairsFromFacts(
         result.applied.push({ id: action.id, detail: `已回收 ${changes} 个过期租约` });
       }
     } catch (error: any) {
-      result.skipped.push({ id: action.id, reason: String(error?.message ?? error) });
+      const reason = String(error?.message ?? error);
+      if (result.backupPath) {
+        try {
+          restoreDatabaseSnapshot(database.path, result.backupPath);
+          result.rolledBack = true;
+          result.skipped.push({ id: action.id, reason: `${reason}；已从修复前快照恢复数据库` });
+        } catch (rollbackError: any) {
+          result.skipped.push({
+            id: action.id,
+            reason: `${reason}；自动回滚失败，请运行 rollback --backup ${result.backupPath} --yes：${String(rollbackError?.message ?? rollbackError)}`,
+          });
+        }
+      } else {
+        result.skipped.push({ id: action.id, reason });
+      }
+      break;
     }
   }
   return result;

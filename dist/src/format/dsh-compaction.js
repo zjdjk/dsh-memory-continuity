@@ -7,11 +7,10 @@
  * from the durable memory store. No summarizer model call is involved.
  */
 import { dshMemorySource } from "./dsh-source.js";
+import { appendDshSessionEvent, readSessionEventsSync, } from "../compat/dsh-session.js";
 /** Read the immutable log through DSH's public API, with legacy compatibility. */
 function sessionEvents(session) {
-    if (typeof session.snapshotEvents === "function")
-        return session.snapshotEvents();
-    return Array.isArray(session.events) ? session.events : undefined;
+    return readSessionEventsSync(session) ?? undefined;
 }
 export const DSH_ARCHIVE_MARKER = [
     "<graph-memory-archive>",
@@ -30,12 +29,12 @@ export function isDshUserTurn(event) {
  * intermediate traces may already have been projected separately. Plugin-owned
  * snapshots, skill catalogs and compaction checkpoints do not count as turns.
  */
-export function selectDshRollingCompactionRange(session, freshTurnCount, currentUserAlreadyOnSurface = false) {
+export function selectDshRollingCompactionRange(session, freshTurnCount, currentUserAlreadyOnSurface = false, eventsOverride) {
     if (!Number.isInteger(freshTurnCount) || freshTurnCount < 1) {
         throw new TypeError(`freshTurnCount must be a positive integer, received ${freshTurnCount}`);
     }
     const surface = session.surface?.nodes;
-    const events = sessionEvents(session);
+    const events = eventsOverride ?? sessionEvents(session);
     if (!Array.isArray(surface) || !Array.isArray(events) || surface.length < 2)
         return null;
     const userPositions = [];
@@ -92,12 +91,12 @@ export function replaceDshArchivedPrefix(session, tokenMeter, range) {
         }
         shadowedTokenCount += Number(price);
     }
-    const prune = session.append("compaction/prune", {
+    const prune = appendDshSessionEvent(session, "compaction/prune", {
         shadowedRange: { start: range.start, end: range.end },
         shadowedSeqs: [...range.shadowedSeqs],
         shadowedTokenCount,
     });
-    const replacement = session.append("user/message", {
+    const replacement = appendDshSessionEvent(session, "user/message", {
         id: `graph-memory-archive:${String(session.id ?? "session")}:${range.start}-${range.end}`,
         role: "user",
         source: dshMemorySource(),

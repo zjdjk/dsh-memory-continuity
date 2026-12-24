@@ -8,9 +8,13 @@
  */
 
 import { dshMemorySource } from "./dsh-source.ts";
+import {
+  appendDshSessionEvent,
+  readSessionEventsSync,
+  type DshSessionEventLike,
+} from "../compat/dsh-session.ts";
 
-interface DshSurfaceEvent {
-  type?: string;
+interface DshSurfaceEvent extends DshSessionEventLike {
   data?: {
     source?: { kind?: string };
   };
@@ -28,8 +32,7 @@ interface DshSurfaceSession {
 
 /** Read the immutable log through DSH's public API, with legacy compatibility. */
 function sessionEvents(session: DshSurfaceSession): Array<DshSurfaceEvent | undefined> | undefined {
-  if (typeof session.snapshotEvents === "function") return session.snapshotEvents();
-  return Array.isArray(session.events) ? session.events : undefined;
+  return readSessionEventsSync(session) as Array<DshSurfaceEvent | undefined> | null ?? undefined;
 }
 
 interface DshTokenMeter {
@@ -74,12 +77,13 @@ export function selectDshRollingCompactionRange(
   session: DshSurfaceSession,
   freshTurnCount: number,
   currentUserAlreadyOnSurface = false,
+  eventsOverride?: readonly (DshSurfaceEvent | undefined)[] | null,
 ): DshCompactionRange | null {
   if (!Number.isInteger(freshTurnCount) || freshTurnCount < 1) {
     throw new TypeError(`freshTurnCount must be a positive integer, received ${freshTurnCount}`);
   }
   const surface = session.surface?.nodes;
-  const events = sessionEvents(session);
+  const events = eventsOverride ?? sessionEvents(session);
   if (!Array.isArray(surface) || !Array.isArray(events) || surface.length < 2) return null;
 
   const userPositions: number[] = [];
@@ -141,12 +145,12 @@ export function replaceDshArchivedPrefix(
     shadowedTokenCount += Number(price);
   }
 
-  const prune = session.append("compaction/prune", {
+  const prune = appendDshSessionEvent(session, "compaction/prune", {
     shadowedRange: { start: range.start, end: range.end },
     shadowedSeqs: [...range.shadowedSeqs],
     shadowedTokenCount,
   });
-  const replacement = session.append("user/message", {
+  const replacement = appendDshSessionEvent(session, "user/message", {
     id: `graph-memory-archive:${String(session.id ?? "session")}:${range.start}-${range.end}`,
     role: "user",
     source: dshMemorySource(),

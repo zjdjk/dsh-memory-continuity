@@ -1,5 +1,29 @@
 # 变更记录
 
+## 未发布（建议版本 1.0.0-beta.3）— 长期兼容性与安全维护
+
+本阶段未发布新 tag 或 GitHub Release，正式个人 profile 尚未切换。
+
+### 安全治理
+
+- 开发依赖 `vitest` 从 `1.6.1` 升级到 `5.1.2`，`vite` 更新到 `8.4.5`；`tinypool`、`esbuild` 不再进入依赖树。
+- npm 告警从 13 项（含 critical/high）降为 0；`npm audit --omit=dev` 为 0。
+- 逐项审查 Dependabot PR：PR 5/7/8 的重复 vitest 方案只采用一份，PR 9 的旧测试运行时、PR 3 的失败 TypeScript 7 升级和 PR 4 的 Node 26 类型包不采纳。
+
+### DSH 多版本兼容
+
+- 新增 `src/compat/dsh-session.ts`：统一处理同步 `snapshotEvents()`、异步 `readEvents()`、`readonlyView()` 和旧 `events` 回退。
+- DSH 0.2.3/0.3.x 优先使用异步 `readEvents()`；`turn/end` 捕获、完成轮次投影和上下文压缩均支持异步会话读取。
+- `agent/pre-step` 继续保留 `startsRequestSeries` 等下游字段；`turn/end` 观察器保持同步返回，不阻塞宿主。
+- 新增 DSH API 代际表、Node 与 DSH 版本联合检查；DSH 0.2.2–0.3.x 进入理论兼容范围并保留警告，0.4.0+ 继续安全停止。
+- 兼容性矩阵、README 和维护文档同步更新；新增 `test:compat` 专项测试。
+
+### 诊断与修复
+
+- `doctor` 新增 Profile 清单解析错误、与 `graph-memory` 并存、插件运行依赖缺失、重复记忆候选检查。
+- `repair --apply` 写入已有数据库时自动创建一次修复前快照，修复动作失败时自动回滚。
+- 迁移、回滚和修复均不自动删除记忆或任务数据。
+
 ## 1.0.0-beta.2 — 正式切换前安全加固（2026-12-24）
 
 第二个公开测试版，通过 GitHub Pre-release 分发，npm 尚未发布。本版本包含正式切换前的兼容性、召回、迁移和回滚修复；正式个人 profile 尚未切换。
