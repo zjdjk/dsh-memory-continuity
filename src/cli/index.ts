@@ -231,8 +231,11 @@ async function repairCommand(parsed: Parsed): Promise<number> {
   const dbPath = stringFlag(parsed, "db", defaultDatabasePath()) ?? defaultDatabasePath();
   const report = runDoctor({ profile, dbPath });
   const actions = planRepairs(report);
-  if (boolFlag(parsed, "json")) printJson({ report, actions });
-  else {
+  const apply = boolFlag(parsed, "apply");
+  if (boolFlag(parsed, "json")) {
+    // With --apply, emit one JSON document after the result is known.
+    if (!apply) printJson({ report, actions });
+  } else {
     process.stdout.write(formatDoctorReport(report));
     if (!actions.length) process.stdout.write("\n没有可安全自动修复的问题。\n");
     else {
@@ -240,11 +243,14 @@ async function repairCommand(parsed: Parsed): Promise<number> {
       actions.forEach((action, index) => process.stdout.write(`  ${index + 1}. ${action.title} — ${action.description}\n`));
     }
   }
-  if (!boolFlag(parsed, "apply")) {
+  if (!apply) {
     if (!boolFlag(parsed, "json")) process.stdout.write("\n这是预览；未修改任何文件或数据库。使用 --apply --yes 才会执行上述低风险修复。\n");
     return report.summary.error > 0 ? 1 : 0;
   }
-  if (!actions.length) return 0;
+  if (!actions.length) {
+    if (boolFlag(parsed, "json")) printJson({ report, actions, result: null });
+    return 0;
+  }
   let backupPath = stringFlag(parsed, "backup") ?? null;
   // A write to an existing database always needs a restorable boundary. The
   // default is one adjacent snapshot for this repair, not a rolling backup set.
@@ -263,7 +269,7 @@ async function repairCommand(parsed: Parsed): Promise<number> {
     }
   }
   const result = applySafeRepairs(report, { backupPath });
-  if (boolFlag(parsed, "json")) printJson(result);
+  if (boolFlag(parsed, "json")) printJson({ report, actions, result });
   else {
     for (const item of result.applied) process.stdout.write(`已修复：${item.id} — ${item.detail}\n`);
     for (const item of result.skipped) process.stdout.write(`未执行：${item.id} — ${item.reason}\n`);
