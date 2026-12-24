@@ -201,7 +201,10 @@ export function inspectProfile(profile, packageName, env = process.env) {
         ? manifest.dsh.profile.bundles
         : [];
     const bundleNames = bundles.filter((bundle) => typeof bundle === "string");
-    const conflictingBundles = packageName === "dsh-memory-continuity"
+    // Only a plugin that is actually active in the bundle list can conflict with
+    // another memory plugin. A profile that has never enabled this plugin is not
+    // reported as a conflict merely because graph-memory is present.
+    const conflictingBundles = packageName === "dsh-memory-continuity" && bundleNames.includes(packageName)
         ? bundleNames.filter(bundle => bundle === "graph-memory")
         : [];
     const installedPath = installedVersion ? join(profileDir, "node_modules", packageName) : null;

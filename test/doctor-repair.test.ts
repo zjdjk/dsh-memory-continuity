@@ -144,6 +144,14 @@ describe("doctor and safe repair", () => {
     const item = conflict.checks.find(check => check.id === "memory-plugin-conflict");
     expect(item?.status).toBe("error");
     expect(item?.detail).toContain("graph-memory");
+
+    // A profile that only runs graph-memory must not be reported as a conflict.
+    writeFileSync(join(profile, "package.json"), JSON.stringify({
+      dependencies: { "graph-memory": "1.6.0-beta.17" },
+      dsh: { profile: { bundles: ["graph-memory"] } },
+    }));
+    const inactive = runDoctor({ profile: "desktop", dbPath, env });
+    expect(inactive.checks.find(check => check.id === "memory-plugin-conflict")).toBeUndefined();
   });
 
   it("reports a missing runtime dependency of the installed plugin", () => {
