@@ -9,7 +9,7 @@ import {
   evaluateCompatibility,
   parseVersion,
 } from "../src/compat/runtime.ts";
-import { findDshCli } from "../src/diagnostics/environment.ts";
+import { findDshCli, defaultDatabasePath, resolveRegisteredWorkspaceRoot } from "../src/diagnostics/environment.ts";
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -88,5 +88,23 @@ describe("DSH compatibility boundary", () => {
     const desktop = findDshCli(env, "desktop");
     expect(desktop?.source).toBe("desktop-install");
     expect(desktop?.path).toContain("runtime");
+  });
+
+  it("honors DSH_HOME for the default database and workspace registry", () => {
+    const home = mkdtempSync(join(tmpdir(), "dsh-cm-home-"));
+    cleanup.push(home);
+    mkdirSync(join(home, "storages"), { recursive: true });
+    writeFileSync(join(home, "storages", "workspace.json"), JSON.stringify({
+      tables: {
+        workspaces: {
+          root: { path: "C:/ws" },
+          nested: { path: "C:/ws/project" },
+        },
+      },
+    }));
+    const env = { ...process.env, DSH_HOME: home, DSH_CONTEXT_MANAGER_DB: "" } as NodeJS.ProcessEnv;
+    expect(defaultDatabasePath(env)).toBe(join(home, "dsh-memory-continuity", "context.db"));
+    expect(resolveRegisteredWorkspaceRoot("c:\\ws\\project\\src", env)).toBe("C:/ws/project");
+    expect(resolveRegisteredWorkspaceRoot("C:/ws2", env)).toBeNull();
   });
 });

@@ -138,6 +138,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         : `数据库父目录不存在：${database.path}。`,
       database.parentExists ? "initialize-database" : "create-data-dir",
     ));
+    if (!database.parentWritable) {
+      checks.push(check(
+        "database-parent",
+        "数据目录权限",
+        "error",
+        `数据库父目录不可写：${database.path}。请修正目录权限后再初始化。`,
+      ));
+    }
   } else {
     if (database.error) {
       checks.push(check("database-open", "数据库可读性", "error", `读取数据库失败：${database.error}`));
@@ -147,7 +155,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       checks.push(check("database-integrity", "数据库完整性", "ok", `quick_check=ok；journal_mode=${database.journalMode ?? "unknown"}。`));
     }
 
-    if (database.schemaVersion === null || database.schemaVersion < LATEST_SCHEMA_VERSION) {
+    if (database.schemaVersion !== null && database.schemaVersion > LATEST_SCHEMA_VERSION) {
+      checks.push(check(
+        "database-schema",
+        "数据库 Schema",
+        "error",
+        `当前 schema v${database.schemaVersion} 高于本插件支持的 v${LATEST_SCHEMA_VERSION}。请升级插件；插件不会打开或降级更新版本的数据库。`,
+      ));
+    } else if (database.schemaVersion === null || database.schemaVersion < LATEST_SCHEMA_VERSION) {
       checks.push(check(
         "database-schema",
         "数据库 Schema",
@@ -156,6 +171,16 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       ));
     } else {
       checks.push(check("database-schema", "数据库 Schema", "ok", `schema v${database.schemaVersion}。`));
+    }
+
+    if (database.schemaVersion !== null && database.schemaVersion >= LATEST_SCHEMA_VERSION
+      && !database.hasProjectPinTable) {
+      checks.push(check(
+        "database-project-pins",
+        "项目绑定表",
+        "error",
+        "数据库已标记为当前 schema，但缺少 gm_session_project_pins；可能是不完整迁移，请先停止 DSH 并检查快照。",
+      ));
     }
 
     if (!database.hasFts5) {

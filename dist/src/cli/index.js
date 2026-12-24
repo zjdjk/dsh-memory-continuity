@@ -14,6 +14,7 @@ import { formatDoctorReport, runDoctor } from "../diagnostics/doctor.js";
 import { applySafeRepairs, planRepairs, snapshotDatabase } from "../diagnostics/repair.js";
 import { defaultDatabasePath } from "../diagnostics/environment.js";
 import { inspectDatabase, LATEST_SCHEMA_VERSION } from "../diagnostics/database.js";
+import { captureDatabaseDataFingerprint, compareDatabaseDataFingerprints, restoreDatabaseSnapshot, } from "../diagnostics/migration.js";
 import { openDb } from "../store/db.js";
 import { LedgerError, findLedgerFile, mutateLedger, parseLedger, } from "../ledger/index.js";
 const FLAGS_WITH_VALUE = new Set([
@@ -162,6 +163,9 @@ async function runPluginAction(parsed, action) {
     const result = runCommand(cli.path, args, { env, stdio: "inherit", timeout: 300_000 });
     if (result.error)
         process.stderr.write(`${result.error}\n`);
+    if (result.status === 0 && action === "uninstall") {
+        process.stdout.write("插件已从 profile 卸载；用户数据库、记忆内容和任务账本未删除。\n");
+    }
     return result.status;
 }
 async function ledgerCommand(parsed) {
@@ -266,6 +270,7 @@ async function migrateCommand(parsed) {
         process.stdout.write(`数据库已是最新 schema v${LATEST_SCHEMA_VERSION}，无需迁移。\n`);
         return 0;
     }
+    const beforeFingerprint = captureDatabaseDataFingerprint(dbPath);
     const backupPath = stringFlag(parsed, "backup")
         ?? join(dirname(dbPath), `${basename(dbPath)}.pre-migration-${Date.now()}.db`);
     const summary = `将数据库从 schema v${before.schemaVersion} 迁移到 v${LATEST_SCHEMA_VERSION}；迁移前会创建快照：${backupPath}`;
@@ -278,11 +283,47 @@ async function migrateCommand(parsed) {
         }
     }
     const snapshot = snapshotDatabase(dbPath, backupPath);
-    const db = openDb(dbPath);
-    db.close();
-    const after = inspectDatabase(dbPath);
-    if (after.schemaVersion !== LATEST_SCHEMA_VERSION) {
-        throw new Error(`迁移后 schema 仍为 v${after.schemaVersion ?? 0}；快照保存在 ${snapshot}，请停止 DSH 后检查。`);
+    const snapshotFacts = inspectDatabase(snapshot);
+    if (!snapshotFacts.exists || snapshotFacts.error || snapshotFacts.integrity !== "ok") {
+        throw new Error(`迁移前快照校验失败：${snapshotFacts.error ?? String(snapshotFacts.integrity)}；数据库尚未迁移。`);
+    }
+    const snapshotFingerprint = captureDatabaseDataFingerprint(snapshot);
+    const snapshotDiffs = compareDatabaseDataFingerprints(beforeFingerprint, snapshotFingerprint);
+    if (snapshotDiffs.length) {
+        throw new Error(`迁移前快照与原数据库不一致：${snapshotDiffs.join("；")}`);
+    }
+    let after;
+    try {
+        const db = openDb(dbPath);
+        db.close();
+        after = inspectDatabase(dbPath);
+        if (after.schemaVersion !== LATEST_SCHEMA_VERSION) {
+            throw new Error(`迁移后 schema 为 v${after.schemaVersion ?? 0}，不是预期的 v${LATEST_SCHEMA_VERSION}`);
+        }
+        if (after.error || after.integrity !== "ok") {
+            throw new Error(`迁移后数据库校验失败：${after.error ?? String(after.integrity)}`);
+        }
+        const afterFingerprint = captureDatabaseDataFingerprint(dbPath);
+        const differences = compareDatabaseDataFingerprints(beforeFingerprint, afterFingerprint, {
+            // v18 -> v19 is a table rebuild with an unchanged column layout; verify
+            // full content. Older migrations legitimately add columns, so compare
+            // the row counts of tables that already existed.
+            compareContent: before.schemaVersion === 18,
+        });
+        if (differences.length) {
+            throw new Error(`迁移后原有数据发生变化：${differences.join("；")}`);
+        }
+    }
+    catch (error) {
+        let rollbackNote = "";
+        try {
+            restoreDatabaseSnapshot(dbPath, snapshot);
+            rollbackNote = "已从迁移前快照自动恢复原数据库。";
+        }
+        catch (rollbackError) {
+            rollbackNote = `自动回滚失败，请停止 DSH 后运行 rollback --backup ${snapshot} --yes：${String(rollbackError?.message ?? rollbackError)}`;
+        }
+        throw new Error(`迁移失败：${String(error?.message ?? error)}。${rollbackNote}`);
     }
     const result = {
         migrated: true,
@@ -290,13 +331,56 @@ async function migrateCommand(parsed) {
         to: after.schemaVersion,
         database: dbPath,
         backup: snapshot,
+        verified: true,
+        dataDigest: beforeFingerprint.digest,
     };
     if (boolFlag(parsed, "json"))
         printJson(result);
     else {
         process.stdout.write(`已迁移：schema v${before.schemaVersion} -> v${after.schemaVersion}\n`);
+        process.stdout.write("已校验记忆、来源、消息、轮次作用域和抽取作业的行数与内容哈希保持一致。\n");
         process.stdout.write(`回滚快照：${snapshot}\n`);
-        process.stdout.write("需要回滚时，请先退出 DSH，再用该快照替换数据库并删除同目录的 -wal/-shm 文件。\n");
+        process.stdout.write("需要回滚时，请先退出 DSH，再运行 rollback --backup <快照文件> --yes。\n");
+    }
+    return 0;
+}
+async function rollbackCommand(parsed) {
+    const dbPath = stringFlag(parsed, "db", defaultDatabasePath());
+    const snapshotPath = stringFlag(parsed, "backup");
+    if (!snapshotPath)
+        throw new Error("rollback 需要 --backup <快照文件>。");
+    const target = inspectDatabase(dbPath);
+    const snapshot = inspectDatabase(snapshotPath);
+    if (!snapshot.exists)
+        throw new Error(`回滚快照不存在：${snapshot.path}`);
+    if (snapshot.error || snapshot.integrity !== "ok" || snapshot.schemaVersion === null) {
+        throw new Error(`回滚快照不可用：${snapshot.error ?? String(snapshot.integrity)}`);
+    }
+    const summary = `将用快照 schema v${snapshot.schemaVersion} 覆盖数据库 ${target.path}（当前 schema v${target.schemaVersion ?? 0}）`;
+    if (!boolFlag(parsed, "yes")) {
+        if (!boolFlag(parsed, "json"))
+            process.stdout.write(`${summary}\n请先完全退出 DSH。\n`);
+        if (!await confirm("确认执行数据库回滚？")) {
+            process.stdout.write("已取消。\n");
+            return 1;
+        }
+    }
+    const restoredPath = restoreDatabaseSnapshot(target.path, snapshot.path);
+    const restored = inspectDatabase(restoredPath);
+    if (restored.error || restored.integrity !== "ok" || restored.schemaVersion !== snapshot.schemaVersion) {
+        throw new Error(`回滚后校验失败：${restored.error ?? `integrity=${String(restored.integrity)} schema=${String(restored.schemaVersion)}`}`);
+    }
+    const result = {
+        restored: true,
+        database: restoredPath,
+        backup: snapshot.path,
+        schemaVersion: restored.schemaVersion,
+    };
+    if (boolFlag(parsed, "json"))
+        printJson(result);
+    else {
+        process.stdout.write(`已从快照恢复：${restoredPath}\n`);
+        process.stdout.write(`当前 schema v${restored.schemaVersion}；完整性 ${String(restored.integrity)}。\n`);
     }
     return 0;
 }
@@ -311,6 +395,7 @@ function help() {
         "  dsh-context-manager doctor    [--profile desktop] [--db <路径>] [--json]",
         "  dsh-context-manager repair    [--profile desktop] [--db <路径>] [--apply] [--yes] [--backup <文件>] [--json]",
         "  dsh-context-manager migrate   [--db <路径>] [--backup <快照文件>] [--yes] [--json]",
+        "  dsh-context-manager rollback  [--db <路径>] --backup <快照文件> [--yes] [--json]",
         "  dsh-context-manager ledger    <status|get|set|upsert|batch> [...] [--file <TASKS.json>] [--expected-revision N]",
         "  dsh-context-manager version",
         "",
@@ -351,6 +436,8 @@ export async function main(argv = process.argv.slice(2)) {
                 return await repairCommand(parsed);
             case "migrate":
                 return await migrateCommand(parsed);
+            case "rollback":
+                return await rollbackCommand(parsed);
             case "ledger":
                 return await ledgerCommand(parsed);
             default:

@@ -43,6 +43,46 @@ export function defaultDatabasePath(env: NodeJS.ProcessEnv = process.env): strin
     : join(getDshHome(env), "dsh-memory-continuity", "context.db");
 }
 
+function normalizeWorkspacePath(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/\\/g, "/").replace(/\/+$/g, "");
+  if (!normalized) return null;
+  return normalized.replace(/^([a-z]):/, (_match, drive: string) => `${drive.toUpperCase()}:`);
+}
+
+/**
+ * Resolve the longest registered DSH workspace root containing cwd.
+ * Always reads the registry under the active DSH_HOME; never the real home
+ * directory when an isolated profile sets DSH_HOME.
+ */
+export function resolveRegisteredWorkspaceRoot(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  try {
+    const registryPath = join(getDshHome(env), "storages", "workspace.json");
+    const registry = JSON.parse(readFileSync(registryPath, "utf8"));
+    const workspaces = registry?.tables?.workspaces;
+    if (!workspaces || typeof workspaces !== "object") return null;
+    let best: string | null = null;
+    const cwdKey = normalizeWorkspacePath(cwd)?.toLowerCase() ?? null;
+    if (!cwdKey) return null;
+    for (const entry of Object.values(workspaces) as any[]) {
+      const path = normalizeWorkspacePath(typeof entry?.path === "string" ? entry.path : null);
+      if (!path) continue;
+      const pathKey = path.toLowerCase();
+      // Windows paths are case-insensitive but keep the directory boundary:
+      // GTA5 must not match GTA50.
+      if (cwdKey === pathKey || cwdKey.startsWith(`${pathKey}/`)) {
+        if (!best || pathKey.length > best.toLowerCase().length) best = path;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
 function findOnPath(command: string, env: NodeJS.ProcessEnv): string | null {
   const entries = (env.PATH || env.Path || "").split(delimiter).filter(Boolean);
   const extensions = isWindows()

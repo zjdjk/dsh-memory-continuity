@@ -15,6 +15,7 @@ import {
   getRecentTurnMemoriesBySession,
   saveTurnVector,
   saveVector,
+  searchTurnMemories,
   upsertNode,
   upsertTurnMemory,
 } from "../src/store/store.ts";
@@ -342,6 +343,36 @@ describe("layered turn memory", () => {
     expect(recalled.turnMemories).toEqual([]);
     expect(recalled.nodes).toEqual([]);
     expect(recalled.edges).toEqual([]);
+  });
+
+  it("does not let generic instruction words hide a strong identifier match", () => {
+    saveMessageOnce(db, "unique-u1", "dsh:unique", 1, "user", "记录 ALPHA-UNIQUE-6418");
+    saveMessageOnce(db, "unique-a1", "dsh:unique", 1, "assistant", "已记录");
+    const target = upsertTurnMemory(db, {
+      sessionId: "dsh:unique",
+      summary: "已在项目记忆中记录测试编号 ALPHA-UNIQUE-6418。",
+      outcome: "completed",
+      scopeLevel: "global",
+      sources: [
+        { messageId: "unique-u1", turnIndex: 1 },
+        { messageId: "unique-a1", turnIndex: 1 },
+      ],
+    });
+    saveMessageOnce(db, "old-u1", "dsh:old", 1, "user", "记录 ALPHA-OLD-1111");
+    saveMessageOnce(db, "old-a1", "dsh:old", 1, "assistant", "已记录");
+    upsertTurnMemory(db, {
+      sessionId: "dsh:old",
+      summary: "用户要求只用该测试编号回答某些问题，回答仅输出该编号 ALPHA-OLD-1111。",
+      outcome: "completed",
+      scopeLevel: "global",
+      sources: [
+        { messageId: "old-u1", turnIndex: 1 },
+        { messageId: "old-a1", turnIndex: 1 },
+      ],
+    });
+
+    const results = searchTurnMemories(db, "ALPHA-UNIQUE-6418 是什么？只输出该编号。", 8);
+    expect(results.map(memory => memory.id)).toEqual([target.id]);
   });
 
   it("does not replay a same-session capsule whose full Q/A remains visible", () => {

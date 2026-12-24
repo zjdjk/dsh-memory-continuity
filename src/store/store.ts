@@ -1888,6 +1888,7 @@ export function searchTurnMemories(
   `).all(...(params as any[])) as any[];
   if (!rows.length) return [];
   const keywords = extractRecallKeywords(phrase);
+  const hasStrongIdentifier = keywords.some(keyword => keyword.weight >= 2.2);
   const lowerPhrase = semanticLower(phrase);
   const now = Date.now();
   const scored: Array<{ row: any; score: number; coverage: number }> = [];
@@ -1898,21 +1899,27 @@ export function searchTurnMemories(
     let total = 0;
     let matchedWeight = 0;
     let totalWeight = 0;
+    let matchedStrongIdentifier = false;
     for (const keyword of keywords) {
       total += 1;
       totalWeight += keyword.weight;
       if (termMatches(summaryLower, keyword.term)) {
         matched += 1;
         matchedWeight += keyword.weight;
+        if (keyword.weight >= 2.2) matchedStrongIdentifier = true;
       }
     }
     // 完整短语匹配是强相关，但只有短语本身有区分度才生效。
     const exact = lowerPhrase.length >= 2 && isDistinctiveTerm(lowerPhrase) && summaryLower.includes(lowerPhrase);
     if (!matched) continue;
     const coverage = totalWeight > 0 ? matchedWeight / totalWeight : 0;
+    // 查询里存在型号、文件名、路径或测试编号等强标识时，摘要必须命中至少
+    // 一个这样的标识；不能让“是什么、只输出、该编号”等通用指令词把真正
+    // 包含标识的记忆挤出召回。
+    if (hasStrongIdentifier && !matchedStrongIdentifier) continue;
     // 低相关性拒绝：查询关键词加权覆盖度过低（例如只命中一个泛化动词）不召回。
-    // 技术专名权重更高，单一专名命中即可达到阈值。
-    if (matchedWeight < 1.0 || coverage < 0.4) continue;
+    // 强标识命中时允许其余通用词不覆盖，避免被附加说明稀释。
+    if (matchedWeight < 1.0 || (!matchedStrongIdentifier && coverage < 0.4)) continue;
     // 新近度仅作为微小打破平局因素，置信度默认值不用于加权。
     const ageDays = Math.max(0, (now - Number(row.updated_at ?? 0)) / 86_400_000);
     const recency = ageDays < 14 ? 0.03 : 0;

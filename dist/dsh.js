@@ -7,7 +7,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { dshMemorySource, isDshMemorySource } from "./src/format/dsh-source.js";
 import { DshExtractionUnavailableError, resolveDshExtractionReasoning, } from "./src/engine/dsh-extraction-route.js";
@@ -24,6 +23,7 @@ import { filterDshRecallMemories, filterDshRecallNodes, insertDshRecallBeforeCur
 import { createEmbedFn } from "./src/engine/embed.js";
 import { getRuntimeCompatibility } from "./src/compat/runtime.js";
 import { applySafeStartupRepairs } from "./src/diagnostics/repair.js";
+import { defaultDatabasePath, resolveRegisteredWorkspaceRoot } from "./src/diagnostics/environment.js";
 import { inspectDatabase, LATEST_SCHEMA_VERSION } from "./src/diagnostics/database.js";
 import { computeGlobalPageRank, invalidateGraphCache } from "./src/graph/pagerank.js";
 import { detectCommunities, detectNavigationCommunities } from "./src/graph/community.js";
@@ -121,6 +121,22 @@ export function parseExplicitUserSelectors(text) {
 export function parseExplicitUserTaskId(text) {
     return parseExplicitUserSelectors(text).taskId;
 }
+/**
+ * 去掉当前消息开头的显式选择器，只把真正的用户问题送入召回关键词评分。
+ * 选择器本身不应稀释相关性阈值，也不应成为跨项目文本匹配的一部分。
+ */
+export function stripExplicitUserSelectors(text) {
+    if (typeof text !== "string")
+        return "";
+    let rest = text.trimStart();
+    for (;;) {
+        const marker = /^\[\[(?:project:[^\[\]]+?|task_id:[^\[\]\s]+)\]\]/.exec(rest);
+        if (!marker)
+            break;
+        rest = rest.slice(marker[0].length).trimStart();
+    }
+    return rest;
+}
 /** 只看当前载荷的最后一条直属用户消息，避免扫描历史用户消息。 */
 function explicitUserSelectorsFromDirectMessages(messages) {
     const empty = { taskId: null, projectRef: null, clearProject: false, projectConflict: false };
@@ -149,10 +165,11 @@ function taskProjectIdOf(task) {
     const project = task && task.project && typeof task.project === "object" ? task.project : null;
     if (typeof project?.id === "string" && project.id.trim())
         return project.id.trim();
-    if (typeof task?.project === "string" && task.project.trim())
-        return task.project.trim();
+    // 显式稳定 ID 优先于展示名称；只写 project 字符串的旧账本继续兼容。
     if (typeof task?.project_id === "string" && task.project_id.trim())
         return task.project_id.trim();
+    if (typeof task?.project === "string" && task.project.trim())
+        return task.project.trim();
     // 路径型项目标识统一小写，避免盘符/目录大小写变化产生不同 project_id。
     return normalizeWorkspaceId(typeof task?.project_path === "string" ? task.project_path : null)?.toLowerCase() ?? null;
 }
@@ -515,6 +532,30 @@ export function resolveScopeWithLedger(session, sessionCwdInput, ledger, explici
         source: "project_path",
     };
 }
+/**
+ * Fail closed when a DSH runtime does not expose the public plugin surfaces
+ * this adapter depends on. A version range alone cannot catch every breaking
+ * API change; this preflight keeps an incompatible host from silently losing
+ * recall, extraction or lifecycle cleanup.
+ */
+export function getDshSurfaceBlockers(ctx) {
+    const blockers = [];
+    if (!ctx || typeof ctx !== "object")
+        return ["DSH 插件上下文不存在。"];
+    if (!ctx.tools || typeof ctx.tools.register !== "function") {
+        blockers.push("DSH 缺少公开的 tools.register 接口。");
+    }
+    if (!ctx.llm || typeof ctx.llm.stream !== "function") {
+        blockers.push("DSH 缺少公开的 llm.stream 接口。");
+    }
+    if (typeof ctx.on !== "function") {
+        blockers.push("DSH 缺少公开的事件订阅接口 ctx.on。");
+    }
+    if (typeof ctx.effect !== "function") {
+        blockers.push("DSH 缺少公开的生命周期接口 ctx.effect。");
+    }
+    return blockers;
+}
 export function apply(ctx, input = {}) {
     const compatibility = getRuntimeCompatibility();
     if (compatibility.status === "unsupported") {
@@ -589,7 +630,7 @@ export function apply(ctx, input = {}) {
     } : undefined;
     const config = {
         ...DEFAULT_CONFIG,
-        dbPath: input.dbPath ?? "~/.dsh/dsh-memory-continuity/context.db",
+        dbPath: input.dbPath ?? defaultDatabasePath(),
         compactTurnCount: maintenanceInterval,
         recallMaxNodes,
         recallMaxMemories,
@@ -599,6 +640,11 @@ export function apply(ctx, input = {}) {
         semanticScoreThreshold: input.semanticScoreThreshold ?? DEFAULT_CONFIG.semanticScoreThreshold,
         embedding,
     };
+    const surfaceBlockers = getDshSurfaceBlockers(ctx);
+    if (surfaceBlockers.length) {
+        ctx.logger?.error?.(`[dsh-memory-continuity] DSH 插件接口不完整，已停止加载：${surfaceBlockers.join(" ")}`);
+        return;
+    }
     const extractionEnabled = input.extractionEnabled ?? true;
     const recallEnabled = input.recallEnabled ?? true;
     // 数据库迁移必须先由用户确认：旧的或不可读的 schema 不会被插件静默打开。
@@ -828,35 +874,6 @@ export function apply(ctx, input = {}) {
             return null;
         }
     }
-    /** 在 DSH workspace.json 中按最长路径匹配当前 cwd 所属的已注册工作区根目录。 */
-    function registeredWorkspaceRoot(cwd) {
-        try {
-            const registryPath = join(homedir(), ".dsh", "storages", "workspace.json");
-            const registry = JSON.parse(readFileSync(registryPath, "utf8"));
-            const workspaces = registry?.tables?.workspaces;
-            if (!workspaces || typeof workspaces !== "object")
-                return null;
-            let best = null;
-            const cwdKey = normalizeWorkspaceId(cwd)?.toLowerCase() ?? null;
-            if (!cwdKey)
-                return null;
-            for (const entry of Object.values(workspaces)) {
-                const path = normalizeWorkspaceId(typeof entry?.path === "string" ? entry.path : null);
-                if (!path)
-                    continue;
-                const pathKey = path.toLowerCase();
-                // Windows 路径大小写不敏感，但保留目录边界：GTA5 不匹配 GTA50。
-                if (cwdKey === pathKey || cwdKey.startsWith(`${pathKey}/`)) {
-                    if (!best || pathKey.length > best.toLowerCase().length)
-                        best = path;
-                }
-            }
-            return best;
-        }
-        catch {
-            return null;
-        }
-    }
     /** 写入与召回共用同一个纯函数作用域解析器。 */
     function resolveScopeForSession(session, sessionCwdInput, selectors = null) {
         const normalizedCwd = normalizeWorkspaceId(sessionCwdInput);
@@ -867,7 +884,7 @@ export function apply(ctx, input = {}) {
         const metaWorkspace = normalizeWorkspaceId(typeof session?.header?.meta?.workspaceId === "string"
             ? session.header.meta.workspaceId
             : typeof session?.meta?.workspaceId === "string" ? session.meta.workspaceId : null);
-        const workspaceRoot = metaWorkspace ?? registeredWorkspaceRoot(normalizedCwd) ?? normalizedCwd;
+        const workspaceRoot = metaWorkspace ?? resolveRegisteredWorkspaceRoot(normalizedCwd) ?? normalizedCwd;
         const ledger = readWorkspaceLedger(workspaceRoot);
         // TASKS.json 缺失或格式错误时，仍用已注册的工作区根作为规范 workspace_id，
         // 项目/任务归属安全降级为 null / unclassified。
@@ -1266,6 +1283,13 @@ export function apply(ctx, input = {}) {
                 latestRoute.set(String(id), route);
         }
     }
+    // Wrapping listeners must preserve downstream fields such as
+    // `startsRequestSeries`; DSH 0.2.2+ uses that declaration to keep request
+    // series and prompt-admission behavior correct.
+    function enterDecision(decision, messages) {
+        const base = decision && typeof decision === "object" ? decision : {};
+        return { ...base, kind: "enter", messages };
+    }
     // DSH Context Manager owns the model-facing historical projection. DSH routes
     // pre-step waterfalls through each Agent scope, so the listener must be
     // installed on agent.ctx rather than the host plugin context. Replacement
@@ -1354,14 +1378,14 @@ export function apply(ctx, input = {}) {
             ctx.logger.warn(`[dsh-memory-continuity] task resume block failed open: ${String(error)}`);
         }
         if (!recallEnabled)
-            return changed ? { kind: "enter", messages: entered } : decision;
+            return changed ? enterDecision(decision, entered) : decision;
         if (id === undefined)
-            return changed ? { kind: "enter", messages: entered } : decision;
+            return changed ? enterDecision(decision, entered) : decision;
         const directUsers = (Array.isArray(messages) ? messages : [])
             .filter(message => message?.source?.kind === "user");
-        const query = directUsers.map(messageText).filter(Boolean).join("\n").trim();
+        const query = stripExplicitUserSelectors(directUsers.map(messageText).filter(Boolean).join("\n").trim()).trim();
         if (!query)
-            return changed ? { kind: "enter", messages: entered } : decision;
+            return changed ? enterDecision(decision, entered) : decision;
         try {
             // A new DSH session may issue its first prompt while the embedding probe
             // is still in flight. Historical recall must wait for that shared probe;
@@ -1391,7 +1415,7 @@ export function apply(ctx, input = {}) {
                 .filter(summary => !recalled.turnMemories.some(memory => memory.id === summary.id));
             const recalledMemories = filterDshRecallMemories([...verifiedProjectSummaries, ...recalled.turnMemories], currentSession, visibleMessageIds);
             if (!recalledNodes.length && !recalledMemories.length) {
-                return changed ? { kind: "enter", messages: entered } : decision;
+                return changed ? enterDecision(decision, entered) : decision;
             }
             const recalledIds = new Set(recalledNodes.map(node => node.id));
             const built = assembleContext(db, {
@@ -1416,7 +1440,7 @@ export function apply(ctx, input = {}) {
                 built.episodicXml,
             ].filter(Boolean).join("\n\n");
             if (!text)
-                return changed ? { kind: "enter", messages: entered } : decision;
+                return changed ? enterDecision(decision, entered) : decision;
             const recalledMessage = {
                 id: randomUUID(),
                 role: "user",
@@ -1429,11 +1453,11 @@ export function apply(ctx, input = {}) {
             };
             // Task state first, then historical recall, then the live user message.
             entered = insertDshRecallBeforeCurrentUser(entered, recalledMessage);
-            return { kind: "enter", messages: entered };
+            return enterDecision(decision, entered);
         }
         catch (error) {
             ctx.logger.warn(`[dsh-memory-continuity] DSH recall failed open: ${String(error)}`);
-            return changed ? { kind: "enter", messages: entered } : decision;
+            return changed ? enterDecision(decision, entered) : decision;
         }
     }
     function attachRollingCompaction(agent) {

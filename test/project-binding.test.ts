@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseExplicitUserSelectors,
   resolveScopeWithLedger,
+  stripExplicitUserSelectors,
 } from "../dsh.ts";
 import { buildDshTaskResume } from "../src/format/dsh-task-resume.ts";
 import { createTestDb } from "./helpers.ts";
@@ -53,6 +54,12 @@ describe("explicit project binding", () => {
     expect(parseExplicitUserSelectors("[[project:none]]")).toMatchObject({ clearProject: true });
   });
 
+  it("removes selectors from the recall query without touching the message body", () => {
+    expect(stripExplicitUserSelectors("[[project:alpha]] [[task_id:alpha-1]] ALPHA-MEMORY-9157 是什么？"))
+      .toBe("ALPHA-MEMORY-9157 是什么？");
+    expect(stripExplicitUserSelectors("普通问题 [[project:alpha]]")).toBe("普通问题 [[project:alpha]]");
+  });
+
   it("selects a unique project basename but refuses ambiguity", () => {
     const session = { id: "s1" };
     const alpha = resolveScopeWithLedger(session, workspace, ledger, null, {
@@ -64,6 +71,22 @@ describe("explicit project binding", () => {
     });
     expect(ambiguous.scopeLevel).toBe("unclassified");
     expect(ambiguous.source).toBe("explicit_user_project_ambiguous");
+  });
+
+  it("prefers an explicit project_id over a display project name", () => {
+    const scope = resolveScopeWithLedger({ id: "s1" }, workspace, {
+      workspace,
+      tasks: [{
+        ...task("alpha-1", "stable-alpha", "C:/ws/alpha", "active"),
+        project: "审计项目甲",
+        project_id: "stable-alpha",
+      }],
+    }, null, { userProjectRef: "alpha" });
+    expect(scope).toMatchObject({
+      projectId: "stable-alpha",
+      taskId: "alpha-1",
+      scopeLevel: "task",
+    });
   });
 
   it("keeps a task marker one-round while the project pin resumes next turn", () => {

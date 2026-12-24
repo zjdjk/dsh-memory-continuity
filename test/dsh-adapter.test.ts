@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertV4RowAdmission } from "@deepseek-ai/dsh-session-format-v3-to-v4";
@@ -504,6 +504,140 @@ describe("native DSH context takeover", () => {
 
     await Promise.all(cleanups.map(cleanup => cleanup()));
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("stops without opening the database when the DSH version is unsupported", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gm-dsh-version-"));
+    const dbPath = join(dir, "context.db");
+    const previous = process.env.DSH_VERSION;
+    process.env.DSH_VERSION = "0.4.0-alpha.1";
+    const logs: string[] = [];
+    try {
+      apply({
+        logger: {
+          info(message) { logs.push(`info:${String(message)}`); },
+          warn(message) { logs.push(`warn:${String(message)}`); },
+          error(message) { logs.push(`error:${String(message)}`); },
+        },
+        llm: { async *stream() {} },
+        tools: { register() { return () => {}; } },
+        on() { return () => {}; },
+        effect() { return () => {}; },
+      } as any, { dbPath, extractionEnabled: false, recallEnabled: false });
+      expect(logs.join("\n")).toContain("兼容性检查未通过");
+      expect(logs.join("\n")).toContain("0.4.0-alpha.1");
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.DSH_VERSION;
+      else process.env.DSH_VERSION = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops before opening the database when required DSH public surfaces are missing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gm-dsh-surface-"));
+    const dbPath = join(dir, "context.db");
+    const logs: string[] = [];
+    try {
+      apply({
+        logger: {
+          info(message) { logs.push(`info:${String(message)}`); },
+          warn(message) { logs.push(`warn:${String(message)}`); },
+          error(message) { logs.push(`error:${String(message)}`); },
+        },
+        llm: { async *stream() {} },
+        tools: undefined,
+        on() { return () => {}; },
+        effect() { return () => {}; },
+      } as any, { dbPath, extractionEnabled: false, recallEnabled: false });
+      expect(logs.join("\n")).toContain("DSH 插件接口不完整");
+      expect(logs.join("\n")).toContain("tools.register");
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses DSH_HOME for the default database path", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gm-dsh-home-"));
+    const previousHome = process.env.DSH_HOME;
+    const previousDb = process.env.DSH_CONTEXT_MANAGER_DB;
+    process.env.DSH_HOME = dir;
+    delete process.env.DSH_CONTEXT_MANAGER_DB;
+    const { context, cleanups, tools } = adapterContext(async function* () {});
+    try {
+      apply(context, { extractionEnabled: false, recallEnabled: false, assistantTools: "all" });
+      const expected = join(dir, "dsh-memory-continuity", "context.db");
+      const status = await tools.get("gm_status").execute();
+      expect(status).toContain(expected);
+      expect(existsSync(expected)).toBe(true);
+    } finally {
+      await Promise.all(cleanups.map(cleanup => cleanup()));
+      if (previousHome === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = previousHome;
+      if (previousDb === undefined) delete process.env.DSH_CONTEXT_MANAGER_DB;
+      else process.env.DSH_CONTEXT_MANAGER_DB = previousDb;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves downstream startsRequestSeries when injecting recalled context", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gm-dsh-series-"));
+    const dbPath = join(dir, "graph-memory.db");
+    const { context, listeners, cleanups } = adapterContext(async function* () {});
+    apply(context, {
+      dbPath,
+      extractionEnabled: false,
+      recallEnabled: true,
+      contextCompactionEnabled: false,
+      projectCompletedTurnTools: false,
+      recallMaxNodes: 2,
+    });
+    try {
+      const stored = new DatabaseSync(dbPath);
+      try {
+        saveMessageOnce(stored, "dsh:history:u1", "dsh:history", 1, "user", "release-series-marker");
+        saveMessageOnce(stored, "dsh:history:a1", "dsh:history", 1, "assistant", "remembered");
+        upsertTurnMemory(stored, {
+          sessionId: "dsh:history",
+          summary: "release-series-marker remembered",
+          outcome: "completed",
+          scopeLevel: "global",
+          sources: [
+            { messageId: "dsh:history:u1", turnIndex: 1 },
+            { messageId: "dsh:history:a1", turnIndex: 1 },
+          ],
+        });
+      } finally {
+        stored.close();
+      }
+      const agentListeners = new Map<string, (...args: any[]) => any>();
+      const agent: any = {
+        id: "series-current",
+        session: { id: "series-current", events: [], surface: { nodes: [] } },
+        ctx: { on(name: string, listener: (...args: any[]) => any) { agentListeners.set(name, listener); return () => {}; } },
+      };
+      listeners.get("agent/created")![0]({ agent });
+      const currentUser = {
+        id: "current",
+        role: "user",
+        source: { kind: "user" },
+        content: [{ type: "text", text: "release-series-marker" }],
+      };
+      const decision = await agentListeners.get("agent/pre-step")!({
+        agent,
+        messages: [currentUser],
+        signal: new AbortController().signal,
+        step: 1,
+      }, async () => ({ kind: "enter", messages: [currentUser], startsRequestSeries: true }));
+      expect(decision.kind).toBe("enter");
+      expect(decision.startsRequestSeries).toBe(true);
+      expect(decision.messages).toHaveLength(2);
+      expect(decision.messages.at(-1)).toBe(currentUser);
+    } finally {
+      await Promise.all(cleanups.map(cleanup => cleanup()));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

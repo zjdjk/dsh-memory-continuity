@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDb } from "../src/store/db.ts";
+import { DatabaseSync } from "../src/store/sqlite.ts";
 import { runDoctor } from "../src/diagnostics/doctor.ts";
 import { applySafeRepairs, planRepairs, snapshotDatabase } from "../src/diagnostics/repair.ts";
 import { LATEST_SCHEMA_VERSION } from "../src/diagnostics/database.ts";
@@ -96,5 +97,32 @@ describe("doctor and safe repair", () => {
     } finally {
       copy.close();
     }
+  });
+
+  it("reports a database newer than the plugin as an error", () => {
+    const { home, env, dbPath } = fixture();
+    mkdirSync(join(home, "data"), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE _migrations (v INTEGER PRIMARY KEY, at INTEGER NOT NULL)");
+    db.prepare("INSERT INTO _migrations (v, at) VALUES (?, ?)").run(LATEST_SCHEMA_VERSION + 1, 1);
+    db.close();
+    const report = runDoctor({ profile: "desktop", dbPath, env });
+    const schema = report.checks.find(item => item.id === "database-schema");
+    expect(schema?.status).toBe("error");
+    expect(schema?.detail).toContain("高于本插件支持");
+    expect(report.summary.error).toBeGreaterThan(0);
+  });
+
+  it("reports a current-schema database that is missing project pin storage", () => {
+    const { home, env, dbPath } = fixture();
+    mkdirSync(join(home, "data"), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE _migrations (v INTEGER PRIMARY KEY, at INTEGER NOT NULL)");
+    db.prepare("INSERT INTO _migrations (v, at) VALUES (?, ?)").run(LATEST_SCHEMA_VERSION, 1);
+    db.close();
+    const report = runDoctor({ profile: "desktop", dbPath, env });
+    const pins = report.checks.find(item => item.id === "database-project-pins");
+    expect(pins?.status).toBe("error");
+    expect(pins?.detail).toContain("gm_session_project_pins");
   });
 });

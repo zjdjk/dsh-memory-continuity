@@ -5,6 +5,84 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { closeDb, getDb, openDb } from "../src/store/db.ts";
+import {
+  ensureExtractionJob,
+  saveMessageOnce,
+  saveTurnScope,
+  upsertTurnMemory,
+} from "../src/store/store.ts";
+import { snapshotDatabase } from "../src/diagnostics/repair.ts";
+import { inspectDatabase } from "../src/diagnostics/database.ts";
+import {
+  captureDatabaseDataFingerprint,
+  compareDatabaseDataFingerprints,
+  restoreDatabaseSnapshot,
+} from "../src/diagnostics/migration.ts";
+
+const DOWNGRADE_V19_TO_V18 = `
+  DROP TABLE gm_session_project_pins;
+  CREATE TABLE gm_extraction_jobs_v18 (
+    session_id      TEXT NOT NULL,
+    turn_index      INTEGER NOT NULL,
+    state           TEXT NOT NULL CHECK(state IN ('pending','running','succeeded')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    lease_owner     TEXT,
+    lease_until     INTEGER,
+    next_attempt_at INTEGER,
+    last_error      TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (session_id, turn_index)
+  );
+  INSERT INTO gm_extraction_jobs_v18
+    (session_id, turn_index, state, attempts, lease_owner, lease_until,
+     next_attempt_at, last_error, created_at, updated_at)
+  SELECT session_id, turn_index, state, attempts, lease_owner, lease_until,
+         next_attempt_at, last_error, created_at, updated_at
+  FROM gm_extraction_jobs;
+  DROP TABLE gm_extraction_jobs;
+  ALTER TABLE gm_extraction_jobs_v18 RENAME TO gm_extraction_jobs;
+  CREATE INDEX ix_gm_extraction_jobs_queue
+    ON gm_extraction_jobs(state, next_attempt_at, lease_until);
+  DELETE FROM _migrations WHERE v=19;
+`;
+
+function createV18WithData(file: string): void {
+  const db = openDb(file);
+  try {
+    saveMessageOnce(db, "m-user", "s1", 1, "user", "question");
+    saveMessageOnce(db, "m-assistant", "s1", 1, "assistant", "answer");
+    upsertTurnMemory(db, {
+      sessionId: "s1",
+      summary: "migration fixture",
+      outcome: "completed",
+      scopeLevel: "global",
+      sources: [
+        { messageId: "m-user", turnIndex: 1 },
+        { messageId: "m-assistant", turnIndex: 1 },
+      ],
+    });
+    ensureExtractionJob(db, "s1", 1, 1);
+    saveTurnScope(db, {
+      sessionId: "s1",
+      turnIndex: 1,
+      scopeLevel: "global",
+      workspaceId: null,
+      projectId: null,
+      taskId: null,
+      scopeSource: "test",
+      capturedAt: 1,
+    });
+  } finally {
+    db.close();
+  }
+  const raw = new DatabaseSync(file);
+  try {
+    raw.exec(DOWNGRADE_V19_TO_V18);
+  } finally {
+    raw.close();
+  }
+}
 
 let tempDir: string | undefined;
 
@@ -164,33 +242,7 @@ describe("database migrations", () => {
     tempDir = mkdtempSync(join(tmpdir(), "gm-m18-v19-"));
     const file = join(tempDir, "v18.db");
     const legacy = openDb(file);
-    legacy.exec(`
-      DROP TABLE gm_session_project_pins;
-      CREATE TABLE gm_extraction_jobs_v18 (
-        session_id      TEXT NOT NULL,
-        turn_index      INTEGER NOT NULL,
-        state           TEXT NOT NULL CHECK(state IN ('pending','running','succeeded')),
-        attempts        INTEGER NOT NULL DEFAULT 0,
-        lease_owner     TEXT,
-        lease_until     INTEGER,
-        next_attempt_at INTEGER,
-        last_error      TEXT,
-        created_at      INTEGER NOT NULL,
-        updated_at      INTEGER NOT NULL,
-        PRIMARY KEY (session_id, turn_index)
-      );
-      INSERT INTO gm_extraction_jobs_v18
-        (session_id, turn_index, state, attempts, lease_owner, lease_until,
-         next_attempt_at, last_error, created_at, updated_at)
-      SELECT session_id, turn_index, state, attempts, lease_owner, lease_until,
-             next_attempt_at, last_error, created_at, updated_at
-      FROM gm_extraction_jobs;
-      DROP TABLE gm_extraction_jobs;
-      ALTER TABLE gm_extraction_jobs_v18 RENAME TO gm_extraction_jobs;
-      CREATE INDEX ix_gm_extraction_jobs_queue
-        ON gm_extraction_jobs(state, next_attempt_at, lease_until);
-      DELETE FROM _migrations WHERE v=19;
-    `);
+    legacy.exec(DOWNGRADE_V19_TO_V18);
     legacy.close();
 
     const upgraded = openDb(file);
@@ -205,6 +257,73 @@ describe("database migrations", () => {
       ).get() as any).count).toBe(1);
     } finally {
       upgraded.close();
+    }
+  });
+
+  it("preserves data fingerprints across v18 to v19 and restores a snapshot", () => {
+    tempDir = mkdtempSync(join(tmpdir(), "gm-v18-v19-integrity-"));
+    const file = join(tempDir, "v18.db");
+    const snapshot = join(tempDir, "v18-snapshot.db");
+    createV18WithData(file);
+
+    const before = inspectDatabase(file);
+    expect(before.schemaVersion).toBe(18);
+    const beforeFingerprint = captureDatabaseDataFingerprint(file);
+    expect(beforeFingerprint.tables.gm_turn_memories.rows).toBe(1);
+    expect(beforeFingerprint.tables.gm_turn_memory_sources.rows).toBe(2);
+    expect(beforeFingerprint.tables.gm_messages.rows).toBe(2);
+    expect(beforeFingerprint.tables.gm_extraction_jobs.rows).toBe(1);
+    snapshotDatabase(file, snapshot);
+
+    const upgraded = openDb(file);
+    try {
+      expect((upgraded.prepare("SELECT MAX(v) AS version FROM _migrations").get() as any).version).toBe(19);
+    } finally {
+      upgraded.close();
+    }
+    const afterFingerprint = captureDatabaseDataFingerprint(file);
+    expect(compareDatabaseDataFingerprints(beforeFingerprint, afterFingerprint)).toEqual([]);
+
+    restoreDatabaseSnapshot(file, snapshot);
+    const restored = inspectDatabase(file);
+    expect(restored.schemaVersion).toBe(18);
+    expect(restored.integrity).toBe("ok");
+    expect(compareDatabaseDataFingerprints(
+      beforeFingerprint,
+      captureDatabaseDataFingerprint(file),
+    )).toEqual([]);
+  });
+
+  it("rolls back the v19 transaction when migration fails partway", () => {
+    tempDir = mkdtempSync(join(tmpdir(), "gm-v19-failure-"));
+    const file = join(tempDir, "v18.db");
+    createV18WithData(file);
+    const before = captureDatabaseDataFingerprint(file);
+    const raw = new DatabaseSync(file);
+    try {
+      // A pre-existing table with the new name but wrong columns makes m19's
+      // CREATE INDEX fail after its job-table rebuild has started.
+      raw.exec("CREATE TABLE gm_session_project_pins (bad TEXT)");
+    } finally {
+      raw.close();
+    }
+
+    expect(() => openDb(file)).toThrow();
+    const afterFailure = inspectDatabase(file);
+    expect(afterFailure.schemaVersion).toBe(18);
+    expect(afterFailure.integrity).toBe("ok");
+    expect(compareDatabaseDataFingerprints(
+      before,
+      captureDatabaseDataFingerprint(file),
+    )).toEqual([]);
+    const rawAfter = new DatabaseSync(file, { readOnly: true });
+    try {
+      const jobSql = (rawAfter.prepare(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='gm_extraction_jobs'",
+      ).get() as any).sql as string;
+      expect(jobSql).not.toContain("quarantined");
+    } finally {
+      rawAfter.close();
     }
   });
 });
