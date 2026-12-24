@@ -2,7 +2,7 @@
 
 Make [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) pick up the same project accurately in a new window, after a restart, or after long-context compaction: no re-explaining the background, no memories leaking in from another project, and no forgotten decisions or failed approaches.
 
-> The current worktree contains unpublished pre-switch hardening while the package version and public Release remain `v1.0.0-beta.1`; npm is not published. Isolated desktop real-model Q/A, two-window isolation, task recovery, plugin reload, v18→v19 migration and rollback have passed. The personal production profile has not been switched.
+> The current version is `v1.0.0-beta.2`, distributed as a GitHub Pre-release; npm is not published. Isolated desktop real-model Q/A, two-window isolation, task recovery, plugin reload, v18→v19 migration and rollback have passed. The personal production profile has not been switched.
 
 > The npm package name is `dsh-memory-continuity` and the command is `dsh-context-manager`. The npm name `dsh-context-manager` is already used by other projects, so this project uses a distinct package name.
 
@@ -47,18 +47,18 @@ The public beta is installed from GitHub Releases or a source build. It is not p
 
 ### From the release tarball
 
-1. Download `dsh-memory-continuity-1.0.0-beta.1.tgz` from [GitHub Releases](https://github.com/zjdjk/dsh-memory-continuity/releases).
+1. Download `dsh-memory-continuity-1.0.0-beta.2.tgz` from [GitHub Releases](https://github.com/zjdjk/dsh-memory-continuity/releases).
 2. Install the CLI:
 
 ```bash
-npm install -g ./dsh-memory-continuity-1.0.0-beta.1.tgz
+npm install -g ./dsh-memory-continuity-1.0.0-beta.2.tgz
 ```
 
 3. Fully quit DSH Desktop, then install the plugin:
 
 ```bash
-dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.1.tgz --dry-run
-dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.1.tgz
+dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.2.tgz --dry-run
+dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.2.tgz
 ```
 
 4. Start DSH Desktop again. The installer checks the DSH version and stops on an incompatible runtime.
@@ -66,7 +66,7 @@ dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuit
 For a CLI/Web profile use `--profile web`. Manual equivalent:
 
 ```bash
-dsh plugin --profile web add file:./dsh-memory-continuity-1.0.0-beta.1.tgz
+dsh plugin --profile web add file:./dsh-memory-continuity-1.0.0-beta.2.tgz
 ```
 
 ### From source

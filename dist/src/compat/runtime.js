@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 export const PLUGIN_NAME = "dsh-memory-continuity";
-export const PLUGIN_VERSION = "1.0.0-beta.1";
+export const PLUGIN_VERSION = "1.0.0-beta.2";
 export const MIN_NODE_VERSION = "22.13.0";
 export const TESTED_DSH_VERSIONS = ["0.2.1-rc.5"];
 export const SUPPORTED_DSH_RANGE = ">=0.1.7 <0.3.0-0";
