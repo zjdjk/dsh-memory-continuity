@@ -2,7 +2,7 @@
 
 让 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 在新窗口、重启和长对话压缩之后，仍能准确接续同一个项目：不重新解释背景，不混入其他项目的记忆，不忘记已经确认的决定和失败过的做法。
 
-> 当前公开发布版本为 `v1.0.0-beta.2`，已通过 GitHub Pre-release 分发；npm 尚未发布。本仓库当前分支包含尚未发布的第三阶段兼容性与安全维护改动（建议版本 `v1.0.0-beta.3`）。隔离桌面端真实模型问答、项目隔离、任务恢复、上下文压缩、插件重载、退出重启、v18→v19 迁移和回滚已在 DSH `0.2.1-rc.5`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5` 上完成；正式个人 profile 尚未切换。
+> 当前公开发布版本为 `v1.0.0-beta.3`，已通过 GitHub Pre-release 分发；npm 尚未发布。隔离桌面端真实模型问答、项目隔离、任务恢复、上下文压缩、插件重载、退出重启、v18→v19 迁移和回滚已在 DSH `0.2.1-rc.5`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5` 上完成；正式个人 profile 尚未切换。
 
 > 安装包名称为 `dsh-memory-continuity`，命令为 `dsh-context-manager`。`dsh-context-manager` 在 npm 上已有同名项目，因此本项目使用不同的 npm 包名。
 
@@ -49,18 +49,18 @@ DSH Context Manager 在 **不修改 DSH 原生会话日志** 的前提下，把�
 
 ### 从 Release 包安装
 
-1. 从 [GitHub Releases](https://github.com/zjdjk/dsh-memory-continuity/releases) 下载对应版本的 `dsh-memory-continuity-1.0.0-beta.2.tgz`。
+1. 从 [GitHub Releases](https://github.com/zjdjk/dsh-memory-continuity/releases) 下载对应版本的 `dsh-memory-continuity-1.0.0-beta.3.tgz`。
 2. 安装 CLI：
 
 ```bash
-npm install -g ./dsh-memory-continuity-1.0.0-beta.2.tgz
+npm install -g ./dsh-memory-continuity-1.0.0-beta.3.tgz
 ```
 
 3. 完全退出 DSH Desktop，再安装插件：
 
 ```bash
-dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.2.tgz --dry-run
-dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.2.tgz
+dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.3.tgz --dry-run
+dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuity-1.0.0-beta.3.tgz
 ```
 
 4. 重新打开 DSH Desktop。安装器会检测 DSH 版本和环境，不兼容时停止，不强行安装。
@@ -68,7 +68,7 @@ dsh-context-manager install --profile desktop --spec file:./dsh-memory-continuit
 CLI/Web profile 使用 `--profile web`（或实际 profile 名称）。手动安装等价于：
 
 ```bash
-dsh plugin --profile web add file:./dsh-memory-continuity-1.0.0-beta.2.tgz
+dsh plugin --profile web add file:./dsh-memory-continuity-1.0.0-beta.3.tgz
 ```
 
 ### 从源码构建
@@ -81,7 +81,7 @@ npm run build
 npm pack
 ```
 
-随后用生成的 `dsh-memory-continuity-1.0.0-beta.2.tgz` 按上面的 `--spec file:` 方式安装。
+随后用生成的 `dsh-memory-continuity-1.0.0-beta.3.tgz` 按上面的 `--spec file:` 方式安装。
 
 > DSH Desktop 的 `desktop` profile 必须使用安装包自带的 DSH CLI 管理；`dsh-context-manager` 会自动优先选择它。稳定版发布 npm 包后，将恢复 `npm install -g dsh-memory-continuity` 的简短安装方式。
 

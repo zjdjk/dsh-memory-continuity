@@ -42,7 +42,7 @@ body:
     attributes:
       label: 环境
       description: 插件版本、DSH 版本、Node.js 版本、操作系统
-      placeholder: "1.0.0-beta.2 / 0.3.0-rc.5 / 内置 Node 24.22.3 / Windows 11"
+      placeholder: "1.0.0-beta.3 / 0.3.0-rc.5 / 内置 Node 24.22.3 / Windows 11"
     validations:
       required: true
   - type: textarea
