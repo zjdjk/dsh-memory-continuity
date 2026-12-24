@@ -9,7 +9,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
 import { PLUGIN_NAME, PLUGIN_VERSION, evaluateCompatibility, } from "../compat/runtime.js";
-import { findDshCli, inspectDshCli, runCommand } from "../diagnostics/environment.js";
+import { findDshCli, inspectDshCli, runCommand, targetDshNodeVersion } from "../diagnostics/environment.js";
 import { formatDoctorReport, runDoctor } from "../diagnostics/doctor.js";
 import { applySafeRepairs, planRepairs, snapshotDatabase } from "../diagnostics/repair.js";
 import { defaultDatabasePath } from "../diagnostics/environment.js";
@@ -111,7 +111,9 @@ function checkInstallCompatibility(profile, env = process.env) {
     if (!cli.version)
         throw new Error(`无法确认 DSH 版本（${cli.error ?? "未知原因"}）；为避免安装到不兼容环境，已停止。`);
     const compatibility = evaluateCompatibility({
-        nodeVersion: process.versions.node,
+        // A desktop profile runs on the Node.js bundled with DSH Desktop, not on
+        // the Node.js that happened to invoke this standalone CLI.
+        nodeVersion: targetDshNodeVersion(profile, cli.path),
         dshVersion: cli.version,
         dshSource: cli.path,
         pluginVersion: PLUGIN_VERSION,

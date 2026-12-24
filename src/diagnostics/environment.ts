@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { parseVersion } from "../compat/runtime.ts";
 
 export interface DshCliInfo {
@@ -192,6 +192,38 @@ export function inspectDshCli(
     version,
     error: version ? null : (result.error || result.stderr.trim() || "无法读取 DSH 版本。"),
   };
+}
+
+/**
+ * Node.js runtime bundled with a DSH Desktop installation.
+ *
+ * Desktop apps ship their own Electron/Node runtime under
+ * `<resources>/runtime/versions.json`; the Node.js used to invoke this CLI is
+ * unrelated to the DSH host process. Only a CLI that actually lives inside a
+ * desktop `runtime/cli/bin` tree receives that bundled version. A global npm
+ * `dsh` CLI keeps using the current process version.
+ */
+export function readDshRuntimeNodeVersion(cliPathInput: string | null | undefined): string | null {
+  if (!cliPathInput) return null;
+  const cliPath = resolve(cliPathInput);
+  const versionsPath = join(dirname(cliPath), "..", "..", "versions.json");
+  try {
+    const manifest = JSON.parse(readFileSync(versionsPath, "utf8"));
+    const node = typeof manifest?.node === "string" ? manifest.node.trim() : "";
+    return parseVersion(node) ? node : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Node.js version used by the target DSH host for compatibility checks. */
+export function targetDshNodeVersion(
+  profile: string,
+  cliPathInput: string | null | undefined,
+  fallback: string = process.versions.node,
+): string {
+  if (profile !== "desktop") return fallback;
+  return readDshRuntimeNodeVersion(cliPathInput) ?? fallback;
 }
 
 export function inspectProfile(

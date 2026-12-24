@@ -2,7 +2,7 @@
 
 Make [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) pick up the same project accurately in a new window, after a restart, or after long-context compaction: no re-explaining the background, no memories leaking in from another project, and no forgotten decisions or failed approaches.
 
-> The current public release is `v1.0.0-beta.2`, distributed as a GitHub Pre-release; npm is not published. This branch contains unreleased stage-three compatibility and maintenance work (proposed version `v1.0.0-beta.3`). Isolated desktop real-model Q/A, two-window isolation, task recovery, plugin reload, v18→v19 migration and rollback have passed. The personal production profile has not been switched.
+> The current public release is `v1.0.0-beta.2`, distributed as a GitHub Pre-release; npm is not published. This branch contains unreleased stage-three compatibility and maintenance work (proposed version `v1.0.0-beta.3`). Isolated desktop real-model Q/A, project isolation, task recovery, context compaction, plugin reload, quit/restart, v18→v19 migration and rollback have passed on DSH `0.2.1-rc.5`, `0.2.2-rc.5`, `0.2.3-alpha.3` and `0.3.0-rc.5`. The personal production profile has not been switched.
 
 > The npm package name is `dsh-memory-continuity` and the command is `dsh-context-manager`. The npm name `dsh-context-manager` is already used by other projects, so this project uses a distinct package name.
 
@@ -36,11 +36,12 @@ It does not replace DSH sessions or take over model credentials: DSH owns the ra
 ## Requirements
 
 - Node.js **22.13+**
-- DeepSeek Harness **0.1.7 – 0.3.x** (validated pair: DSH `0.2.1-rc.5`, Node.js 24.15 / 24.21, Windows 11 / DSH Desktop; Node.js 22.24 has run the full automated suite)
-- DSH 0.2.2 requires Node.js >= 24.9; DSH 0.2.3/0.3.x require Node `^24.22.3 || >=26.13.1`. DSH 0.2.2/0.2.3/0.3.x have package-interface review and adapter simulation tests, but no real Desktop session; they remain theoretical with a warning.
+- DeepSeek Harness **0.1.7 – 0.3.x** (real Desktop validated: DSH `0.2.1-rc.5`, `0.2.2-rc.5`, `0.2.3-alpha.3`, `0.3.0-rc.5` on Windows 11 / DSH Desktop; bundled Node 24.21 / 24.22; Node.js 22.24 has run the full automated suite)
+- DSH 0.2.2 requires Node.js >= 24.9; DSH 0.2.3/0.3.x require Node `^24.22.3 || >=26.13.1`. `0.2.2-rc.5`, `0.2.3-alpha.3` and `0.3.0-rc.5` have passed real Desktop validation; `0.2.3-alpha.4` and other `0.3.0` rc builds remain adapter-reviewed with a warning.
+- For a `desktop` profile the CLI evaluates the Node.js version bundled with DSH Desktop; other profiles use the current Node.js. A lower system Node.js therefore does not falsely block a Desktop installation that already ships a qualified runtime.
 - DSH `0.4.0` and newer are blocked until explicitly tested and API migration lands.
 
-See [compatibility matrix](./docs/兼容性矩阵.md) for evidence and limits. **Real-model Q/A and desktop acceptance in an isolated environment are complete**; real DSH 0.2.2–0.3.x and Linux/macOS remain untested.
+See [compatibility matrix](./docs/兼容性矩阵.md) for evidence and limits. **Real-model Q/A, cross-window isolation, compaction, reload and restart acceptance in an isolated environment are complete**; `0.2.3-alpha.4`, other `0.3.0` rc builds and Linux/macOS remain untested.
 
 ## Install
 

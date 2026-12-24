@@ -16,6 +16,9 @@
 - DSH 0.2.3/0.3.x 优先使用异步 `readEvents()`；`turn/end` 捕获、完成轮次投影和上下文压缩均支持异步会话读取。
 - `agent/pre-step` 继续保留 `startsRequestSeries` 等下游字段；`turn/end` 观察器保持同步返回，不阻塞宿主。
 - 新增 DSH API 代际表、Node 与 DSH 版本联合检查；DSH 0.2.2–0.3.x 进入理论兼容范围并保留警告，0.4.0+ 继续安全停止。
+- 完成 DSH Desktop `0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5` 隔离真实验收：插件加载、真实模型问答、项目绑定、任务恢复、A/B 项目隔离、Electron + Chrome 双窗口并发、上下文压缩、插件禁用/重载、完整退出重启。
+- `TESTED_DSH_VERSIONS` 增加 `0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5`；`0.2.3-alpha.4` 和其余 `0.3.0` rc 继续保持理论兼容警告。
+- 修复 CLI 对 `desktop` profile 的 Node 判断：改用 DSH Desktop 内置 `resources/runtime/versions.json` 的 Node 版本，而不是调用 CLI 的系统 Node 版本；避免系统 Node 24.15 管理自带 Node 24.22.3 的 Desktop 时被误拦截。
 - 兼容性矩阵、README 和维护文档同步更新；新增 `test:compat` 专项测试。
 
 ### 诊断与修复

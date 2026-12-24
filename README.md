@@ -2,7 +2,7 @@
 
 让 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 在新窗口、重启和长对话压缩之后，仍能准确接续同一个项目：不重新解释背景，不混入其他项目的记忆，不忘记已经确认的决定和失败过的做法。
 
-> 当前公开发布版本为 `v1.0.0-beta.2`，已通过 GitHub Pre-release 分发；npm 尚未发布。本仓库当前分支包含尚未发布的第三阶段兼容性与安全维护改动（建议版本 `v1.0.0-beta.3`）。隔离桌面端真实模型问答、双窗口隔离、任务恢复、插件重载、v18→v19 迁移和回滚已完成；正式个人 profile 尚未切换。
+> 当前公开发布版本为 `v1.0.0-beta.2`，已通过 GitHub Pre-release 分发；npm 尚未发布。本仓库当前分支包含尚未发布的第三阶段兼容性与安全维护改动（建议版本 `v1.0.0-beta.3`）。隔离桌面端真实模型问答、项目隔离、任务恢复、上下文压缩、插件重载、退出重启、v18→v19 迁移和回滚已在 DSH `0.2.1-rc.5`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5` 上完成；正式个人 profile 尚未切换。
 
 > 安装包名称为 `dsh-memory-continuity`，命令为 `dsh-context-manager`。`dsh-context-manager` 在 npm 上已有同名项目，因此本项目使用不同的 npm 包名。
 
@@ -36,11 +36,12 @@ DSH Context Manager 在 **不修改 DSH 原生会话日志** 的前提下，把�
 ## 环境要求
 
 - Node.js **22.13+**
-- DeepSeek Harness **0.1.7 – 0.3.x**（当前实测组合：DSH `0.2.1-rc.5`、Node.js 24.15 / 24.21、Windows 11 / DSH Desktop；Node.js 22.24 已跑自动化测试）
-- DSH 0.2.2 要求 Node.js >= 24.9；DSH 0.2.3/0.3.x 要求 Node `^24.22.3 || >=26.13.1`。0.2.2/0.2.3/0.3.x 已完成发布包接口审查与适配层模拟测试，尚未做真实 Desktop 会话验收，因此只标记为理论兼容并给出警告。
+- DeepSeek Harness **0.1.7 – 0.3.x**（当前真实 Desktop 实测：DSH `0.2.1-rc.5`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5`，Windows 11 / DSH Desktop；内置 Node 24.21 / 24.22；Node.js 22.24 已跑自动化测试）
+- DSH 0.2.2 要求 Node.js >= 24.9；DSH 0.2.3/0.3.x 要求 Node `^24.22.3 || >=26.13.1`。`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.5` 已完成真实 Desktop 验收；`0.2.3-alpha.4` 和其他 `0.3.0` rc 仍只按接口适配放行并给出警告。
+- CLI 管理 `desktop` profile 时使用 DSH Desktop 内置运行时的 Node 版本做兼容判断；管理其他 profile 时使用当前 Node.js。这样不会因调用 CLI 的系统 Node 版本较低而误拦截已自带合格运行时的 Desktop。
 - DSH `0.4.0` 及更高版本暂不自动放行，需等待对应版本实测和接口迁移。
 
-完整矩阵与验证边界见 [兼容性矩阵](./docs/兼容性矩阵.md)。**已在隔离环境中完成真实模型问答与桌面端验收**，详见矩阵；真实 DSH 0.2.2–0.3.x 和 Linux/macOS 仍未实测。
+完整矩阵与验证边界见 [兼容性矩阵](./docs/兼容性矩阵.md)。**已在隔离环境中完成真实模型问答、跨窗口隔离、上下文压缩、重载与重启验收**，详见矩阵；`0.2.3-alpha.4`、`0.3.0` 其他 rc 和 Linux/macOS 仍未实测。
 
 ## 安装
 

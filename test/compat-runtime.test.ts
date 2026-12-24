@@ -11,7 +11,12 @@ import {
   evaluateCompatibility,
   parseVersion,
 } from "../src/compat/runtime.ts";
-import { findDshCli, defaultDatabasePath, resolveRegisteredWorkspaceRoot } from "../src/diagnostics/environment.ts";
+import {
+  findDshCli,
+  defaultDatabasePath,
+  resolveRegisteredWorkspaceRoot,
+  targetDshNodeVersion,
+} from "../src/diagnostics/environment.ts";
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -26,12 +31,15 @@ describe("DSH compatibility boundary", () => {
     expect(compareVersions("0.3.0-rc.1", "0.2.1-rc.5")).toBeGreaterThan(0);
   });
 
-  it("marks only the tested DSH version as tested", () => {
+  it("marks only real-desktop-tested DSH versions as tested", () => {
     expect(classifyDshVersion("0.2.1-rc.5").support).toBe("tested");
+    expect(classifyDshVersion("0.2.2-rc.5").support).toBe("tested");
+    expect(classifyDshVersion("0.2.3-alpha.3").support).toBe("tested");
+    expect(classifyDshVersion("0.3.0-rc.5").support).toBe("tested");
     expect(classifyDshVersion("0.2.0").support).toBe("theoretical");
     expect(classifyDshVersion("0.1.7").support).toBe("theoretical");
     expect(classifyDshVersion("0.1.6").support).toBe("unsupported");
-    expect(classifyDshVersion("0.2.2-rc.5").support).toBe("theoretical");
+    expect(classifyDshVersion("0.2.3-alpha.4").support).toBe("theoretical");
     expect(classifyDshVersion("0.3.0-rc.1").support).toBe("theoretical");
     expect(classifyDshVersion("0.4.0-alpha.1").support).toBe("unsupported");
     expect(classifyDshVersion(null).support).toBe("unknown");
@@ -57,19 +65,27 @@ describe("DSH compatibility boundary", () => {
     expect(evaluateCompatibility({
       nodeVersion: "24.9.0",
       dshVersion: "0.2.2-rc.5",
-    }).status).toBe("compatible");
+    }).status).toBe("supported");
     expect(evaluateCompatibility({
       nodeVersion: "24.15.0",
       dshVersion: "0.2.3-alpha.4",
     }).status).toBe("unsupported");
     expect(evaluateCompatibility({
+      nodeVersion: "24.15.0",
+      dshVersion: "0.3.0-rc.5",
+    }).status).toBe("unsupported");
+    expect(evaluateCompatibility({
+      nodeVersion: "24.22.3",
+      dshVersion: "0.2.3-alpha.3",
+    }).status).toBe("supported");
+    expect(evaluateCompatibility({
       nodeVersion: "24.22.3",
       dshVersion: "0.3.0-rc.5",
-    }).status).toBe("compatible");
+    }).status).toBe("supported");
     expect(evaluateCompatibility({
       nodeVersion: "26.13.1",
       dshVersion: "0.3.0-rc.5",
-    }).status).toBe("compatible");
+    }).status).toBe("supported");
   });
 
   it("maps public interface generations without claiming real host verification", () => {
@@ -137,6 +153,25 @@ describe("DSH compatibility boundary", () => {
     const desktop = findDshCli(env, "desktop");
     expect(desktop?.source).toBe("desktop-install");
     expect(desktop?.path).toContain("runtime");
+  });
+
+  it("uses the bundled desktop runtime Node version for desktop compatibility checks", () => {
+    const directory = mkdtempSync(join(tmpdir(), "dsh-cm-runtime-node-"));
+    cleanup.push(directory);
+    const bin = join(directory, "runtime", "cli", "bin");
+    mkdirSync(bin, { recursive: true });
+    const desktopExecutable = process.platform === "win32" ? "dsh.cmd" : "dsh";
+    const desktopCli = join(bin, desktopExecutable);
+    writeFileSync(desktopCli, "");
+    writeFileSync(join(directory, "runtime", "versions.json"), JSON.stringify({
+      schemaVersion: 1,
+      node: "24.22.3",
+      pnpm: "11.28.5",
+    }));
+    expect(targetDshNodeVersion("desktop", desktopCli, "24.15.0")).toBe("24.22.3");
+    expect(targetDshNodeVersion("web", desktopCli, "24.15.0")).toBe("24.15.0");
+    expect(targetDshNodeVersion("desktop", null, "24.15.0")).toBe("24.15.0");
+    expect(targetDshNodeVersion("desktop", join(directory, "global", "dsh"), "24.15.0")).toBe("24.15.0");
   });
 
   it("honors DSH_HOME for the default database and workspace registry", () => {

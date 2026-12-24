@@ -2,7 +2,7 @@
  * Non-destructive health check. `doctor` never writes files or database rows.
  */
 import { PLUGIN_NAME, PLUGIN_VERSION, MIN_NODE_VERSION, SUPPORTED_DSH_LABEL, describeDshApi, evaluateCompatibility, parseVersion, compareVersions, } from "../compat/runtime.js";
-import { defaultDatabasePath, inspectDshCli, inspectProfile } from "./environment.js";
+import { defaultDatabasePath, inspectDshCli, inspectProfile, targetDshNodeVersion } from "./environment.js";
 import { inspectDatabase, LATEST_SCHEMA_VERSION } from "./database.js";
 function check(id, title, status, detail, fixId) {
     return fixId ? { id, title, status, detail, fixId } : { id, title, status, detail };
@@ -26,8 +26,11 @@ export function runDoctor(options = {}) {
         checks.push(check("dsh-cli", "DSH 运行环境", "warn", cli.error || "未找到 DSH CLI。"));
     }
     else {
+        const targetNodeVersion = targetDshNodeVersion(profile, cli.path);
         const compatibility = evaluateCompatibility({
-            nodeVersion: process.versions.node,
+            // Use the target host runtime for a desktop profile; the CLI host Node
+            // only needs to satisfy the plugin's own minimum.
+            nodeVersion: targetNodeVersion,
             dshVersion: cli.version,
             dshSource: cli.path,
             pluginVersion: PLUGIN_VERSION,
@@ -39,7 +42,7 @@ export function runDoctor(options = {}) {
                 : "warn";
         const api = describeDshApi(cli.version);
         const detail = cli.version
-            ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
+            ? `DSH ${cli.version}（目标运行时 Node ${targetNodeVersion}）；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
             : `已找到 ${cli.path}，但${cli.error || "无法读取版本"}`;
         checks.push(check("dsh-version", "DSH 版本兼容性", status, detail));
     }

@@ -11,7 +11,7 @@ import {
   parseVersion,
   compareVersions,
 } from "../compat/runtime.ts";
-import { defaultDatabasePath, inspectDshCli, inspectProfile } from "./environment.ts";
+import { defaultDatabasePath, inspectDshCli, inspectProfile, targetDshNodeVersion } from "./environment.ts";
 import { inspectDatabase, LATEST_SCHEMA_VERSION, type DatabaseFacts } from "./database.ts";
 
 export type CheckStatus = "ok" | "info" | "warn" | "error";
@@ -74,8 +74,11 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   if (!cli.path) {
     checks.push(check("dsh-cli", "DSH 运行环境", "warn", cli.error || "未找到 DSH CLI。"));
   } else {
+    const targetNodeVersion = targetDshNodeVersion(profile, cli.path);
     const compatibility = evaluateCompatibility({
-      nodeVersion: process.versions.node,
+      // Use the target host runtime for a desktop profile; the CLI host Node
+      // only needs to satisfy the plugin's own minimum.
+      nodeVersion: targetNodeVersion,
       dshVersion: cli.version,
       dshSource: cli.path,
       pluginVersion: PLUGIN_VERSION,
@@ -87,7 +90,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         : "warn";
     const api = describeDshApi(cli.version);
     const detail = cli.version
-      ? `DSH ${cli.version}；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
+      ? `DSH ${cli.version}（目标运行时 Node ${targetNodeVersion}）；${compatibility.dsh.reason}（支持范围：${SUPPORTED_DSH_LABEL}；${api.description}）`
       : `已找到 ${cli.path}，但${cli.error || "无法读取版本"}`;
     checks.push(check("dsh-version", "DSH 版本兼容性", status, detail));
   }

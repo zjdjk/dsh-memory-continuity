@@ -13,7 +13,7 @@ import {
   PLUGIN_VERSION,
   evaluateCompatibility,
 } from "../compat/runtime.ts";
-import { findDshCli, inspectDshCli, runCommand } from "../diagnostics/environment.ts";
+import { findDshCli, inspectDshCli, runCommand, targetDshNodeVersion } from "../diagnostics/environment.ts";
 import { formatDoctorReport, runDoctor } from "../diagnostics/doctor.ts";
 import { applySafeRepairs, planRepairs, snapshotDatabase } from "../diagnostics/repair.ts";
 import { defaultDatabasePath } from "../diagnostics/environment.ts";
@@ -131,7 +131,9 @@ function checkInstallCompatibility(profile: string, env: NodeJS.ProcessEnv = pro
   if (!cli.path) throw new Error("未找到 DSH CLI；请设置 DSH_CLI，或先安装/打开 DeepSeek Harness Desktop。");
   if (!cli.version) throw new Error(`无法确认 DSH 版本（${cli.error ?? "未知原因"}）；为避免安装到不兼容环境，已停止。`);
   const compatibility = evaluateCompatibility({
-    nodeVersion: process.versions.node,
+    // A desktop profile runs on the Node.js bundled with DSH Desktop, not on
+    // the Node.js that happened to invoke this standalone CLI.
+    nodeVersion: targetDshNodeVersion(profile, cli.path),
     dshVersion: cli.version,
     dshSource: cli.path,
     pluginVersion: PLUGIN_VERSION,
